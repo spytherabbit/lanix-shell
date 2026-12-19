@@ -34,4 +34,10 @@ void lx_sysinfo_poll(LxSysInfo *si);
 /* Adjust backlight by delta_pct (e.g. -10 or +10). Clamps safely to [5%, 100%] of effective max. */
 int lx_sysinfo_adjust_brightness(LxSysInfo *si, int delta_pct);
 
+/* Set absolute backlight level in percent (1..100) of the effective max. */
+int lx_sysinfo_set_brightness_pct(LxSysInfo *si, int pct);
+
+/* Parse a saved "brightness" config value. Returns 1..100, or -1 if invalid/absent. */
+int lx_sysinfo_parse_brightness(const char *val);
+
 #endif /* LANIX_SYSINFO_H */

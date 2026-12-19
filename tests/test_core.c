@@ -1,10 +1,12 @@
 #include "config.h"
 #include "modes.h"
+#include "osk.h"
 #include "sysinfo.h"
 #include "util.h"
 
 #include <assert.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -183,6 +185,105 @@ static void test_cmd_installed(void) {
     printf("[PASS] test_cmd_installed\n");
 }
 
+
+static void test_brightness_persistence(void) {
+    /* Parsing of brightness= values */
+    assert(lx_sysinfo_parse_brightness("50") == 50);
+    assert(lx_sysinfo_parse_brightness("1") == 1);
+    assert(lx_sysinfo_parse_brightness("100") == 100);
+    assert(lx_sysinfo_parse_brightness(" 70 ") == 70);
+    assert(lx_sysinfo_parse_brightness(NULL) == -1);
+    assert(lx_sysinfo_parse_brightness("") == -1);
+    assert(lx_sysinfo_parse_brightness("0") == -1);
+    assert(lx_sysinfo_parse_brightness("101") == -1);
+    assert(lx_sysinfo_parse_brightness("-5") == -1);
+    assert(lx_sysinfo_parse_brightness("abc") == -1);
+    assert(lx_sysinfo_parse_brightness("50%") == -1);
+
+    char dir[] = "/tmp/lanix_test_bri_XXXXXX";
+    assert(mkdtemp(dir) != NULL);
+    char cfgp[256], bl[300], blmax[400];
+    snprintf(cfgp, sizeof(cfgp), "%s/config.conf", dir);
+
+    /* Fake backlight sysfs: max 255, current 255 */
+    snprintf(bl, sizeof(bl), "%s/bl", dir);
+    assert(mkdir(bl, 0755) == 0);
+    char path[400];
+    snprintf(blmax, sizeof(blmax), "%s/max_brightness", bl);
+    int fd = open(blmax, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert(fd >= 0 && write(fd, "255\n", 4) == 4); close(fd);
+    snprintf(path, sizeof(path), "%s/brightness", bl);
+    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert(fd >= 0 && write(fd, "255\n", 4) == 4); close(fd);
+
+    LxConfig cfg;
+    lx_config_init(&cfg);
+    lx_config_set(&cfg, "backlight_max", "128");
+    lx_config_set(&cfg, "backlight_path", bl);
+    lx_config_set(&cfg, "default_terminal", "xterm");
+    assert(lx_config_save_atomic(&cfg, cfgp) == 0);
+
+    /* Simulate user pressing '-' twice: 100% -> 80% */
+    LxSysInfo si;
+    lx_sysinfo_init(&si, &cfg);
+    assert(si.backlight_eff_max == 128);
+    assert(lx_sysinfo_adjust_brightness(&si, -10) == 0);
+    assert(lx_sysinfo_adjust_brightness(&si, -10) == 0);
+    assert(si.backlight_pct == 80);
+    lx_config_set(&cfg, "brightness", "80");
+    assert(lx_config_save_atomic(&cfg, cfgp) == 0);
+
+    /* "Reboot": hardware back at 255, reload config -> restore 80% = raw 102 */
+    fd = open(path, O_WRONLY | O_TRUNC); assert(fd >= 0 && write(fd, "255\n", 4) == 4); close(fd);
+    LxConfig cfg2;
+    lx_config_init(&cfg2);
+    assert(lx_config_load(&cfg2, cfgp, NULL) == 0);
+    int saved = lx_sysinfo_parse_brightness(lx_config_get(&cfg2, "brightness", NULL));
+    assert(saved == 80);
+    LxSysInfo si2;
+    lx_sysinfo_init(&si2, &cfg2);
+    assert(si2.backlight_pct == 100);
+    assert(lx_sysinfo_set_brightness_pct(&si2, saved) == 0);
+    char buf[32];
+    assert(lx_read_file_line(path, buf, sizeof(buf)) == 0);
+    assert(atoi(buf) == 102);
+    assert(si2.backlight_pct == 80);
+    /* Other keys preserved by the atomic rewrite */
+    assert(strcmp(lx_config_get(&cfg2, "default_terminal", ""), "xterm") == 0);
+    assert(lx_config_get_int(&cfg2, "backlight_max", 0) == 128);
+    /* .bak exists (atomic writer keeps backup) */
+    char bak[300];
+    snprintf(bak, sizeof(bak), "%s.bak", cfgp);
+    assert(access(bak, R_OK) == 0);
+    /* Invalid set rejected */
+    assert(lx_sysinfo_set_brightness_pct(&si2, 0) == -1);
+    assert(lx_sysinfo_set_brightness_pct(&si2, 101) == -1);
+
+    unlink(path); unlink(blmax); rmdir(bl);
+    unlink(bak); unlink(cfgp);
+    char tmp[300]; snprintf(tmp, sizeof(tmp), "%s.tmp", cfgp); unlink(tmp);
+    rmdir(dir);
+    printf("[PASS] test_brightness_persistence\n");
+}
+
+static void test_osk_layout_keys(void) {
+    for (int layer = 0; layer <= 1; layer++) {
+        assert(lx_osk_layout_count(layer, XK_Up, NULL) >= 1);
+        assert(lx_osk_layout_count(layer, XK_Down, NULL) >= 1);
+        assert(lx_osk_layout_count(layer, XK_Left, NULL) >= 1);
+        assert(lx_osk_layout_count(layer, XK_Right, NULL) >= 1);
+        assert(lx_osk_layout_count(layer, XK_BackSpace, NULL) >= 1);
+        if (layer == 0) assert(lx_osk_layout_count(layer, XK_Return, NULL) >= 1);
+        assert(lx_osk_layout_count(layer, XK_space, NULL) >= 1);
+    }
+    /* Pipe clearly present on the symbols layer as its own key labelled "|" */
+    assert(lx_osk_layout_count(1, XK_bar, "|") >= 1);
+    /* Letters still present */
+    assert(lx_osk_layout_count(0, XK_q, NULL) == 1);
+    assert(lx_osk_layout_count(0, XK_m, NULL) == 1);
+    printf("[PASS] test_osk_layout_keys\n");
+}
+
 int main(void) {
     test_config_parser();
     test_atomic_save_and_bak_recovery();
@@ -190,6 +291,8 @@ int main(void) {
     test_command_validator_and_builtins();
     test_modes_and_debounce();
     test_cmd_installed();
+    test_brightness_persistence();
+    test_osk_layout_keys();
     printf("ALL UNIT TESTS PASSED\n");
     return 0;
 }

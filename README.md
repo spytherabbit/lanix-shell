@@ -7,19 +7,29 @@ Este es el **repositorio unificado del ecosistema del launcher de la Lanix**: aq
 - **Licencia:** MIT (`LICENSE`)
 - **Dependencias:** solo `libX11` y `libXtst`
 - **Consumo:** ~**1.1 MB de RSS** en la RK3126C
-- **Versión estable actual:** [v0.1.1](https://github.com/wImao/lanix-shell/releases/tag/v0.1.1) (la única publicada en Releases)
+- **Versión estable actual:** [v0.1.2](https://github.com/wImao/lanix-shell/releases/tag/v0.1.2)
 
 ## Componentes
 
 | Componente | Estado |
 |---|---|
-| `lanix-shell` — barra superior, menú de apps, teclado en pantalla, gestor de ventanas y modos de energía | ✅ v0.1.1 |
+| `lanix-shell` — barra superior, menú de apps, teclado en pantalla, gestor de ventanas y modos de energía | ✅ v0.1.2 |
 | `lanix-lock` — pantalla de bloqueo + suspensión (con botón de desbloqueo de emergencia) | 🔜 previsto para v0.2 |
 | Módulos adicionales | 🔜 más adelante |
 
-## Características de v0.1.1
+## Novedades de v0.1.2
 
-- **Barra superior táctil (40 px):** `Apps`, `KB` (teclado en pantalla), título de la ventana activa + selector de ventanas + `X`, reloj, brillo `-`/`+`, estado de Wi-Fi, batería `%`/carga y `Power`.
+- **Botones universales de scroll ▲ / ▼** en la barra superior, siempre visibles aunque el teclado esté cerrado. Envían la rueda del ratón (Button 4 / Button 5) al centro de la ventana activa mediante `XTest`, guardando y restaurando la posición del puntero, así funcionan en terminales, navegadores, editores, etc. Un toque = un paso; si mantienes presionado, se repite (primer paso extra a los ~350 ms y luego cada ~90 ms) hasta soltar o deslizar el dedo fuera del botón.
+- **Letras más grandes en el teclado en pantalla:** las teclas usan una fuente monoespaciada **negrita** integrada en el binario (mapa de bits de 16x32 px, derivada de DejaVu Sans Mono Bold), así se ven grandes y nítidas en la pantalla de 7" aunque el sistema no tenga fuentes X grandes instaladas.
+- **Brillo persistente entre sesiones:** el último nivel se guarda como `brightness=<1..100>` en `config.conf` con la escritura atómica (`.tmp` → `fsync()` → `rename()` + `.bak`), ~0.8 s después del último cambio con `-`/`+` y al salir, y se restaura al arrancar aplicando `backlight_max` (128 en la Lanix E7).
+- **Auto-repetición de `Bksp`:** al mantener presionado `Bksp` se envía BackSpace de inmediato y, tras ~350 ms, se repite cada ~70 ms hasta soltar o sacar el dedo de la tecla. No bloquea el bucle principal (usa el tiempo de espera de `select()`).
+- **Flechas en 4 direcciones** `←` `↓` `↑` `→` dibujadas como flechas en las dos capas del teclado (letras y símbolos), también con auto-repetición al mantener.
+- **Tecla `|`** propia en la capa de símbolos (`123`).
+- **Sin apagado de pantalla por inactividad:** la config de Xorg añade `Option "DPMS" "false"`, `init/lanix-gui` ejecuta `xset s off -dpms s noblank` si `xset` está instalado, y `lanix-shell` desactiva el salvapantallas de X con `XSetScreenSaver()`.
+
+## Características de v0.1.1 (se mantienen)
+
+- **Barra superior táctil (40 px):** `Apps`, `KB` (teclado en pantalla), scroll ▲ / ▼, título de la ventana activa + selector de ventanas + `X`, reloj, brillo `-`/`+`, estado de Wi-Fi, batería `%`/carga y `Power`.
 - **`backlight_max=128`:** escala configurable del brillo en `config.conf`. En la Lanix E7 el panel llega a su brillo real máximo cerca del 50 % del valor crudo (`~128/255`), así que con este valor el `%` mostrado y los pasos `-`/`+` coinciden con el brillo real.
 - **Reinicio real a `recovery` y `loader`:** los destinos integrados `builtin:recovery` y `builtin:loader` hacen `sync()` y llaman directo a `syscall(SYS_reboot, LINUX_REBOOT_CMD_RESTART2, ...)`, porque el `/sbin/reboot` de sysvinit de Debian ignora el argumento.
 - **Apps predeterminadas configurables:** el menú `Apps` tiene una fila superior **Apps principales** (`Terminal`, `Archivos`, `Navegador`, `Editor`, `Red`) y un botón **Predeterminadas** para cambiar cada rol, mostrando solo las apps realmente instaladas en `$PATH` y marcando `(no inst.)` las que faltan.
@@ -31,29 +41,41 @@ Este es el **repositorio unificado del ecosistema del launcher de la Lanix**: aq
 
 ## Capturas
 
+### v0.1.2
+
+| Escritorio con botones de scroll y brillo | Teclado: letras grandes y flechas | Teclado: símbolos con barra vertical |
+|---|---|---|
+| ![Escritorio v0.1.2](screenshots/v012_desktop.png) | ![Teclado letras](screenshots/v012_osk_letters.png) | ![Teclado símbolos](screenshots/v012_osk_symbols.png) |
+
+| Terminal con teclado de símbolos |
+|---|
+| ![Terminal y teclado](screenshots/v012_xterm_osk.png) |
+
+### Versiones anteriores
+
 | Menú de apps | Ventana flotante | Confirmación de modos |
 |---|---|---|
 | ![Menú de apps](screenshots/v011_drawer.png) | ![Ventana flotante](screenshots/v011_floating.png) | ![Confirmación](screenshots/v011_modes_confirm.png) |
 
 ## Instalación
 
-### a) Desde el paquete `lanix-shell-v0.1.1.tar` (Debian 12 en la microSD)
+### a) Desde el paquete `lanix-shell-v0.1.2.tar` (Debian 12 en la microSD)
 
 Requisitos en la tablet: Debian 12 (SD) con Xorg, `xserver-xorg-video-modesetting`, `xserver-xorg-input-libinput` y `xterm`.
 
-1. Descarga `lanix-shell-v0.1.1.tar` desde [Releases](https://github.com/wImao/lanix-shell/releases/tag/v0.1.1) y verifica su SHA-256:
+1. Descarga `lanix-shell-v0.1.2.tar` desde [Releases](https://github.com/wImao/lanix-shell/releases/tag/v0.1.2) y verifica su SHA-256:
 
    ```sh
-   sha256sum lanix-shell-v0.1.1.tar
-   # fbd3d7da24a96c162125f29bf2a0163a504bf2df48023ff0157265d0787442f4
+   sha256sum lanix-shell-v0.1.2.tar
+   # d475ed293d604a4bb584513f4de1e660d5e14835567d2d68e59e9eacf077ef12
    ```
 
 2. Copia el `.tar` a la tablet (por ejemplo a `/mnt/sd/` en la microSD FAT32, o a `/tmp/` por `scp`) y extráelo:
 
    ```sh
-   mkdir -p /tmp/lanix-v011
-   tar -xf /mnt/sd/lanix-shell-v0.1.1.tar -C /tmp/lanix-v011
-   cd /tmp/lanix-v011
+   mkdir -p /tmp/lanix-v012
+   tar -xf /mnt/sd/lanix-shell-v0.1.2.tar -C /tmp/lanix-v012
+   cd /tmp/lanix-v012
    ```
 
 3. Instala el binario `armhf`, las configuraciones, la config de Xorg (`modesetting` + `libinput` para el táctil `gslX680-d708` en `/dev/input/event0`) y el servicio de arranque:
@@ -70,7 +92,7 @@ Requisitos en la tablet: Debian 12 (SD) con Xorg, `xserver-xorg-video-modesettin
    /etc/init.d/lanix-gui restart
    ```
 
-   > Si ya tenías una copia de usuario de una versión anterior en `/root/.config/lanix-shell/`, esa copia tiene prioridad sobre `/etc/lanix-shell/`. Para usar los valores nuevos de v0.1.1:
+   > Si ya tenías una copia de usuario de una versión anterior en `/root/.config/lanix-shell/`, esa copia tiene prioridad sobre `/etc/lanix-shell/`. No hace falta reemplazarla para v0.1.2 (el brillo guardado se añade solo); si quieres partir de los archivos de esta versión:
    > ```sh
    > cp -f config/modes.conf  /root/.config/lanix-shell/modes.conf
    > cp -f config/config.conf /root/.config/lanix-shell/config.conf
@@ -102,7 +124,7 @@ Después copia `lanix-shell` a `/usr/local/bin/` y los archivos de `config/`, `x
 
 ## Configuración
 
-- `/etc/lanix-shell/config.conf` — opciones generales (`backlight_max`, apps predeterminadas, rutas de batería/brillo).
+- `/etc/lanix-shell/config.conf` — opciones generales (`backlight_max`, apps predeterminadas, rutas de batería/brillo). El último brillo se guarda ahí como `brightness=<1..100>` automáticamente.
 - `/etc/lanix-shell/apps.conf` — accesos extra del menú de apps.
 - `/etc/lanix-shell/modes.conf` — acciones del menú `Power`.
 - Copia de usuario (tiene prioridad): `~/.config/lanix-shell/`.
@@ -111,20 +133,17 @@ Después copia `lanix-shell` a `/usr/local/bin/` y los archivos de `config/`, `x
 
 - **Brillo:** el brillo real de la Lanix E7 llega al 100 % físico cerca del **50 %** del valor crudo; por eso `config.conf` trae `backlight_max=128`.
 - **`lanix-lock` todavía no está incluido:** la pantalla de bloqueo y la suspensión están previstas para **v0.2**, así que por ahora el sistema arranca directo en `lanix-shell`.
-- **Mejoras táctiles pendientes:**
-  - Botones universales de **scroll** (para terminales y cualquier app).
-  - **Letras más grandes** en el teclado en pantalla.
-  - **Persistencia del brillo** entre sesiones (recordar el último nivel).
-  - **Auto-repetición** continua al mantener presionado `Bksp`.
-  - **Flechas de navegación** en 4 direcciones (`↑` `↓` `←` `→`) y el carácter `|` en los símbolos del teclado.
-  - Evitar que el apagado de pantalla por inactividad (**DPMS**) de Xorg apague la pantalla.
+- **Scroll en apps que no usan la rueda del ratón:** los botones ▲ / ▼ envían eventos de rueda; una app que ignore la rueda no se desplazará.
+- **Título de ventana en la barra:** al añadir los botones de scroll, el espacio del título de la ventana activa es más corto y se recorta antes.
+- **Verificado en Xvfb (1024x600), pendiente de probar en la tablet:** scroll, repetición de `Bksp`, brillo persistente y que la pantalla no se apague por inactividad.
 - **Fondos animados:** no se soportan por diseño, para cuidar la batería (todo se dibuja por CPU).
 - **Apps de ejemplo:** `Archivos`, `Navegador`, `Editor` y `Red` aparecen como `(no inst.)` hasta que instales esas apps (por ejemplo `pcmanfm`, `netsurf-gtk`, `nano`, `nmtui`).
 
 ## Historial
 
 - **v0.1** — primera versión: barra superior, menú de apps, teclado `XTest`, gestor de ventanas maximizado, configuración atómica con `.bak` y modos seguros con confirmación. (Etiquetada en git, sin Release.)
-- **v0.1.1** — `backlight_max`, `builtin:recovery`/`builtin:loader`, apps predeterminadas configurables, ventanas flotantes y config de Xorg `modesetting` + `libinput`. **Versión estable en Releases.**
+- **v0.1.1** — `backlight_max`, `builtin:recovery`/`builtin:loader`, apps predeterminadas configurables, ventanas flotantes y config de Xorg `modesetting` + `libinput`.
+- **v0.1.2** — botones universales de scroll ▲ / ▼ con repetición, letras grandes en el teclado, brillo persistente, auto-repetición de `Bksp` y de las flechas, flechas de 4 direcciones y tecla `|`, y pantalla siempre encendida (sin DPMS). **Versión estable en Releases.**
 
 ## Proyectos relacionados
 

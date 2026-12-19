@@ -35,7 +35,7 @@ static void on_sigchld(int sig) {
 int main(int argc, char *argv[]) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--version") == 0 || strcmp(argv[i], "-v") == 0) {
-            printf("lanix-shell 0.1.1 (MIT, X11 2D)\n");
+            printf("lanix-shell 0.1.2 (MIT, X11 2D)\n");
             return 0;
         }
     }
@@ -87,6 +87,19 @@ int main(int argc, char *argv[]) {
     LxSysInfo sysinfo;
     lx_sysinfo_init(&sysinfo, &cfg);
 
+    /* Restore the brightness saved in the previous session (brightness=1..100) */
+    {
+        int saved = lx_sysinfo_parse_brightness(lx_config_get(&cfg, "brightness", NULL));
+        if (saved > 0) {
+            if (lx_sysinfo_set_brightness_pct(&sysinfo, saved) != 0) {
+                fprintf(stderr, "lanix-shell: could not restore brightness=%d\n", saved);
+            }
+        }
+    }
+
+    /* Keep the screen on while idle (no X screensaver blanking) */
+    XSetScreenSaver(dpy, 0, 0, DontPreferBlanking, DefaultExposures);
+
     LxModeList modes;
     if (lx_modes_load(&modes, modes_path) != 0) {
         (void)lx_modes_load(&modes, "/etc/lanix-shell/modes.conf");
@@ -137,12 +150,19 @@ int main(int argc, char *argv[]) {
             lx_ui_handle_event(&ui, &ev);
         }
 
+        uint64_t tnow = lx_now_ms();
+        int timeout_ms = 1000;
+        int t_osk = lx_osk_next_timeout_ms(&osk, tnow);
+        int t_ui  = lx_ui_next_timeout_ms(&ui, tnow);
+        if (t_osk >= 0 && t_osk < timeout_ms) timeout_ms = t_osk;
+        if (t_ui  >= 0 && t_ui  < timeout_ms) timeout_ms = t_ui;
+
         fd_set fds;
         FD_ZERO(&fds);
         FD_SET(xfd, &fds);
         struct timeval tv;
-        tv.tv_sec = 1;
-        tv.tv_usec = 0;
+        tv.tv_sec = timeout_ms / 1000;
+        tv.tv_usec = (timeout_ms % 1000) * 1000;
 
         int sr = select(xfd + 1, &fds, NULL, NULL, &tv);
         if (sr < 0 && errno != EINTR) {
@@ -150,6 +170,8 @@ int main(int argc, char *argv[]) {
         }
 
         uint64_t now = lx_now_ms();
+        lx_osk_tick(&osk, now);
+        lx_ui_tick(&ui, now);
         if (now - last_poll_ms >= 2000ULL) {
             last_poll_ms = now;
             lx_sysinfo_poll(&sysinfo);
@@ -157,6 +179,7 @@ int main(int argc, char *argv[]) {
         }
     }
 
+    lx_ui_flush_brightness(&ui);
     lx_ui_destroy(&ui);
     lx_osk_destroy(&osk);
     lx_wm_destroy(&wm);

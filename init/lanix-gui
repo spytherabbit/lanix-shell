@@ -5,7 +5,7 @@
 # Required-Stop:     $local_fs
 # Default-Start:     2 3 4 5
 # Default-Stop:      0 1 6
-# Short-Description: Lanix E7 Xorg 2D (fbdev, VT-less) + lanix-shell
+# Short-Description: Lanix E7 Xorg 2D (modesetting, VT-less) + lanix-shell
 ### END INIT INFO
 
 NAME=lanix-gui
@@ -47,6 +47,11 @@ start() {
     if [ ! -S /tmp/.X11-unix/X0 ]; then
         echo "$NAME: Xorg did not create /tmp/.X11-unix/X0 (check $XORG_LOG)" >&2
         return 1
+    fi
+
+    # v0.1.2: make sure X screen blanking / DPMS stay disabled (if xset is installed)
+    if command -v xset > /dev/null 2>&1; then
+        xset s off -dpms s noblank > /dev/null 2>&1
     fi
 
     setsid -f "$SHELL_BIN" > "$SHELL_LOG" 2>&1 < /dev/null

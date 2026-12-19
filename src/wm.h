@@ -83,6 +83,9 @@ void lx_wm_toggle_maximize_active(LxWM *wm);
 /* Close active client cleanly (WM_DELETE_WINDOW, fallback XKillClient) */
 void lx_wm_close_active(LxWM *wm);
 
+/* Get active client window (None if no client is open) */
+Window lx_wm_active_window(const LxWM *wm);
+
 /* Get active window title (or NULL if no client is open) */
 const char *lx_wm_active_title(const LxWM *wm);
 

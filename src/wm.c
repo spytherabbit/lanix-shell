@@ -609,3 +609,8 @@ int lx_wm_handle_event(LxWM *wm, const XEvent *ev) {
             return 0;
     }
 }
+
+Window lx_wm_active_window(const LxWM *wm) {
+    if (!wm || wm->active < 0 || wm->active >= wm->count) return None;
+    return wm->clients[wm->active].win;
+}

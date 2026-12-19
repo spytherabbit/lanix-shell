@@ -22,7 +22,7 @@ $(TARGET): $(ALL_SRCS)
 	$(CC) $(CFLAGS) -o $@ $(ALL_SRCS) $(LDFLAGS) $(LDLIBS)
 
 $(TEST_BIN): $(CORE_SRCS) tests/test_core.c
-	$(CC) $(CFLAGS) -Isrc -o $@ $(CORE_SRCS) tests/test_core.c
+	$(CC) $(CFLAGS) -Isrc -o $@ $(CORE_SRCS) src/osk.c tests/test_core.c -lX11 -lXtst
 
 test: $(TEST_BIN)
 	./$(TEST_BIN)

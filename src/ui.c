@@ -1,7 +1,9 @@
 #include "ui.h"
 #include "util.h"
 
+#include <X11/extensions/XTest.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -124,7 +126,9 @@ static void draw_button(Display *dpy, Drawable d, GC gc, XFontStruct *f,
 /* Top bar button geometry */
 static Rect bar_rect_apps(void)    { Rect r = { 6, 5, 74, 30 }; return r; }
 static Rect bar_rect_kb(void)      { Rect r = { 86, 5, 52, 30 }; return r; }
-static Rect bar_rect_win(void)     { Rect r = { 146, 5, 220, 30 }; return r; }
+static Rect bar_rect_scroll_up(void)   { Rect r = { 144, 5, 42, 30 }; return r; }
+static Rect bar_rect_scroll_down(void) { Rect r = { 190, 5, 42, 30 }; return r; }
+static Rect bar_rect_win(void)     { Rect r = { 238, 5, 128, 30 }; return r; }
 static Rect bar_rect_close(void)   { Rect r = { 370, 5, 34, 30 }; return r; }
 
 static Rect bar_rect_power(int w)  { Rect r = { w - 80, 5, 74, 30 }; return r; }
@@ -150,6 +154,10 @@ void lx_ui_init(LxUI *ui, Display *dpy, int screen, Window root,
     ui->wm = wm;
     ui->osk = osk;
     ui->confirm_mode_idx = -1;
+    {
+        int ev_b, err_b, maj, min;
+        ui->xtest_avail = XTestQueryExtension(dpy, &ev_b, &err_b, &maj, &min) ? 1 : 0;
+    }
 
     ui->font = load_best_font(dpy, 0);
     ui->font_bold = load_best_font(dpy, 1);
@@ -170,7 +178,8 @@ void lx_ui_init(LxUI *ui, Display *dpy, int screen, Window root,
     );
 
     swa.background_pixel = 0x1c222eUL;
-    swa.event_mask       = ExposureMask | ButtonPressMask;
+    swa.event_mask       = ExposureMask | ButtonPressMask | ButtonReleaseMask |
+                           PointerMotionMask | LeaveWindowMask;
     ui->bar_win = XCreateWindow(
         dpy, root,
         0, 0,
@@ -268,7 +277,7 @@ void lx_ui_draw_bg(LxUI *ui) {
     Rect r_hint  = { cx, cy + 100, cw, 24 };
     Rect r_hint2 = { cx, cy + 130, cw, 24 };
 
-    draw_text_centered(dpy, ui->bg_win, gc, ui->font_bold, r_title, "lanix-shell v0.1.1", 0xf8fafcUL);
+    draw_text_centered(dpy, ui->bg_win, gc, ui->font_bold, r_title, "lanix-shell v0.1.2", 0xf8fafcUL);
     draw_text_centered(dpy, ui->bg_win, gc, ui->font,      r_sub,   "Debian 12 Xorg 2D (modesetting + libinput)  |  1024x600", 0x94a3b8UL);
     draw_text_centered(dpy, ui->bg_win, gc, ui->font,      r_hint,  "[Apps] cajon y predeterminadas  |  [KB] teclado tactil", 0xcbd5e1UL);
     draw_text_centered(dpy, ui->bg_win, gc, ui->font,      r_hint2, "Ventanas flotantes: arrastra barra, redimensiona esquina, [M] max", 0x64748bUL);
@@ -295,13 +304,30 @@ void lx_ui_draw_bar(LxUI *ui) {
     draw_button(dpy, ui->bar_win, gc, ui->font_bold, bar_rect_apps(), "Apps", apps_bg, 0x3e4b63UL, 0xf8fafcUL);
     draw_button(dpy, ui->bar_win, gc, ui->font_bold, bar_rect_kb(),   "KB",   kb_bg,   0x3e4b63UL, 0xf8fafcUL);
 
+    /* Universal scroll up/down buttons (always visible, even with OSK closed) */
+    {
+        Rect su = bar_rect_scroll_up();
+        Rect sd = bar_rect_scroll_down();
+        draw_button(dpy, ui->bar_win, gc, ui->font_bold, su, "",
+                    ui->scroll_held == 4 ? 0x3b82f6UL : 0x283142UL, 0x3e4b63UL, 0xf8fafcUL);
+        draw_button(dpy, ui->bar_win, gc, ui->font_bold, sd, "",
+                    ui->scroll_held == 5 ? 0x3b82f6UL : 0x283142UL, 0x3e4b63UL, 0xf8fafcUL);
+        XSetForeground(dpy, gc, 0xf8fafcUL);
+        int cx = su.x + su.w / 2, cy = su.y + su.h / 2;
+        XPoint up[3] = { {(short)cx, (short)(cy - 8)}, {(short)(cx - 10), (short)(cy + 6)}, {(short)(cx + 10), (short)(cy + 6)} };
+        XFillPolygon(dpy, ui->bar_win, gc, up, 3, Convex, CoordModeOrigin);
+        cx = sd.x + sd.w / 2; cy = sd.y + sd.h / 2;
+        XPoint dn[3] = { {(short)cx, (short)(cy + 8)}, {(short)(cx - 10), (short)(cy - 6)}, {(short)(cx + 10), (short)(cy - 6)} };
+        XFillPolygon(dpy, ui->bar_win, gc, dn, 3, Convex, CoordModeOrigin);
+    }
+
     const char *wtitle = lx_wm_active_title(ui->wm);
     if (wtitle) {
         char label[48];
         if (ui->wm->count > 1) {
-            snprintf(label, sizeof(label), "[%d/%d] %.20s", ui->wm->active + 1, ui->wm->count, wtitle);
+            snprintf(label, sizeof(label), "[%d/%d] %.9s", ui->wm->active + 1, ui->wm->count, wtitle);
         } else {
-            snprintf(label, sizeof(label), "%.26s", wtitle);
+            snprintf(label, sizeof(label), "%.13s", wtitle);
         }
         draw_button(dpy, ui->bar_win, gc, ui->font, bar_rect_win(), label, 0x232b3aUL, 0x384459UL, 0xe2e8f0UL);
         draw_button(dpy, ui->bar_win, gc, ui->font_bold, bar_rect_close(), "X", 0x991b1bUL, 0xef4444UL, 0xfef2f2UL);
@@ -671,10 +697,156 @@ static void trigger_mode(LxUI *ui, int idx) {
     report_mode_rc(ui, lx_mode_execute(ui->modes, m, 0));
 }
 
+/* ---------- Universal scroll (XTest wheel on the active client) ---------- */
+
+static void scroll_stop(LxUI *ui);
+
+static int is_shell_window(const LxUI *ui, Window w) {
+    return (w == ui->bar_win || w == ui->bg_win || w == ui->overlay_win ||
+            w == ui->osk->win || w == ui->root);
+}
+
+static Window scroll_target(LxUI *ui) {
+    Window w = lx_wm_active_window(ui->wm);
+    if (w != None) return w;
+    /* Not WM (or nothing managed): fall back to the focused window */
+    Window focus = None;
+    int revert;
+    XGetInputFocus(ui->dpy, &focus, &revert);
+    if (focus == None || focus == PointerRoot) return None;
+    /* Walk up to the top-level child of root */
+    for (int depth = 0; depth < 16; depth++) {
+        Window r, parent, *children = NULL;
+        unsigned int n = 0;
+        if (!XQueryTree(ui->dpy, focus, &r, &parent, &children, &n)) return None;
+        if (children) XFree(children);
+        if (parent == ui->root || parent == None) break;
+        focus = parent;
+    }
+    if (is_shell_window(ui, focus)) return None;
+    return focus;
+}
+
+static void inject_scroll(LxUI *ui, int button) {
+    if (!ui->xtest_avail) return;
+    Display *dpy = ui->dpy;
+    Window target = scroll_target(ui);
+    if (target == None) return;
+
+    Window rr, cr;
+    int rx, ry, wx, wy;
+    unsigned int mask;
+    if (!XQueryPointer(dpy, ui->root, &rr, &cr, &rx, &ry, &wx, &wy, &mask)) return;
+
+    XWindowAttributes attr;
+    if (!XGetWindowAttributes(dpy, target, &attr) || attr.map_state != IsViewable) return;
+    int tx, ty;
+    Window child;
+    if (!XTranslateCoordinates(dpy, target, ui->root, 0, 0, &tx, &ty, &child)) return;
+
+    int cx = tx + attr.width / 2;
+    int cy = ty + attr.height / 2;
+    /* Keep the target point inside the visible screen area between bar and OSK */
+    int top = LX_TOP_BAR_H;
+    int bottom = ui->screen_h - (ui->osk->visible ? LX_OSK_HEIGHT : 0);
+    if (cy < top) cy = top;
+    if (cy >= bottom) cy = bottom - 1;
+    if (cx < 0) cx = 0;
+    if (cx >= ui->screen_w) cx = ui->screen_w - 1;
+
+    int moved = (rx != cx || ry != cy);
+    /* While held, the pointer is grabbed by the bar, which would also receive the
+     * fake wheel events. Release the grab during injection and re-grab after. */
+    if (ui->scroll_held) XUngrabPointer(dpy, CurrentTime);
+    if (moved) XWarpPointer(dpy, None, ui->root, 0, 0, 0, 0, cx, cy);
+    XSync(dpy, False);
+    XTestFakeButtonEvent(dpy, (unsigned int)button, True, CurrentTime);
+    XTestFakeButtonEvent(dpy, (unsigned int)button, False, CurrentTime);
+    XSync(dpy, False);
+    if (moved) XWarpPointer(dpy, None, ui->root, 0, 0, 0, 0, rx, ry);
+    if (ui->scroll_held) {
+        XGrabPointer(dpy, ui->bar_win, False,
+                     ButtonReleaseMask | PointerMotionMask,
+                     GrabModeAsync, GrabModeAsync, None, None, CurrentTime);
+    }
+    XFlush(dpy);
+
+    /* A release that happened while ungrabbed is not delivered to the bar: check state */
+    if (ui->scroll_held &&
+        XQueryPointer(dpy, ui->root, &rr, &cr, &rx, &ry, &wx, &wy, &mask) &&
+        !(mask & Button1Mask)) {
+        scroll_stop(ui);
+    }
+}
+
+static void scroll_stop(LxUI *ui) {
+    if (ui->scroll_held) {
+        ui->scroll_held = 0;
+        XUngrabPointer(ui->dpy, CurrentTime);
+        lx_ui_draw_bar(ui);
+    }
+}
+
+static void scroll_start(LxUI *ui, int button) {
+    ui->scroll_held = button;
+    /* Grab so the release is delivered to the bar even if the pointer is warped */
+    XGrabPointer(ui->dpy, ui->bar_win, False,
+                 ButtonReleaseMask | PointerMotionMask,
+                 GrabModeAsync, GrabModeAsync, None, None, CurrentTime);
+    inject_scroll(ui, button);
+    ui->scroll_next_ms = lx_now_ms() + LX_SCROLL_REPEAT_DELAY_MS;
+    lx_ui_draw_bar(ui);
+}
+
+/* ---------- Brightness persistence ---------- */
+
+static void mark_brightness_dirty(LxUI *ui) {
+    ui->bright_dirty = 1;
+    ui->bright_save_at_ms = lx_now_ms() + LX_BRIGHTNESS_SAVE_DELAY_MS;
+}
+
+void lx_ui_flush_brightness(LxUI *ui) {
+    if (!ui || !ui->bright_dirty) return;
+    ui->bright_dirty = 0;
+    if (ui->sysinfo->backlight_pct < 0 || ui->cfg_path[0] == '\0') return;
+    int pct = ui->sysinfo->backlight_pct;
+    if (pct < 1) pct = 1;
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%d", pct);
+    lx_config_set(ui->cfg, "brightness", buf);
+    (void)lx_config_save_atomic(ui->cfg, ui->cfg_path);
+}
+
+int lx_ui_next_timeout_ms(const LxUI *ui, uint64_t now) {
+    int best = -1;
+    if (ui->scroll_held) {
+        best = (now >= ui->scroll_next_ms) ? 0 : (int)(ui->scroll_next_ms - now);
+    }
+    if (ui->bright_dirty) {
+        int t = (now >= ui->bright_save_at_ms) ? 0 : (int)(ui->bright_save_at_ms - now);
+        if (best < 0 || t < best) best = t;
+    }
+    return best;
+}
+
+void lx_ui_tick(LxUI *ui, uint64_t now) {
+    if (ui->scroll_held && now >= ui->scroll_next_ms) {
+        inject_scroll(ui, ui->scroll_held);
+        ui->scroll_next_ms = now + LX_SCROLL_REPEAT_INTERVAL_MS;
+    }
+    if (ui->bright_dirty && now >= ui->bright_save_at_ms) {
+        lx_ui_flush_brightness(ui);
+    }
+}
+
 static void handle_bar_click(LxUI *ui, int x, int y) {
     int w = ui->screen_w;
     if (pt_in(bar_rect_apps(), x, y)) {
         lx_ui_set_overlay(ui, (ui->overlay == OVERLAY_DRAWER) ? OVERLAY_NONE : OVERLAY_DRAWER);
+    } else if (pt_in(bar_rect_scroll_up(), x, y)) {
+        scroll_start(ui, 4);
+    } else if (pt_in(bar_rect_scroll_down(), x, y)) {
+        scroll_start(ui, 5);
     } else if (pt_in(bar_rect_kb(), x, y)) {
         int next_vis = !ui->osk->visible;
         lx_osk_set_visible(ui->osk, next_vis);
@@ -693,11 +865,15 @@ static void handle_bar_click(LxUI *ui, int x, int y) {
     } else if (pt_in(bar_rect_bminus(w), x, y)) {
         if (lx_sysinfo_adjust_brightness(ui->sysinfo, -10) != 0) {
             show_toast(ui, "Brillo no disponible en este equipo");
+        } else {
+            mark_brightness_dirty(ui);
         }
         lx_ui_draw_bar(ui);
     } else if (pt_in(bar_rect_bplus(w), x, y)) {
         if (lx_sysinfo_adjust_brightness(ui->sysinfo, +10) != 0) {
             show_toast(ui, "Brillo no disponible en este equipo");
+        } else {
+            mark_brightness_dirty(ui);
         }
         lx_ui_draw_bar(ui);
     } else if (pt_in(bar_rect_power(w), x, y)) {
@@ -771,6 +947,19 @@ void lx_ui_handle_event(LxUI *ui, const XEvent *ev) {
             lx_ui_draw_bar(ui);
         } else if (ev->type == ButtonPress && ev->xbutton.button == Button1) {
             handle_bar_click(ui, ev->xbutton.x, ev->xbutton.y);
+        } else if (ev->type == ButtonRelease && ev->xbutton.button == Button1) {
+            scroll_stop(ui);
+        } else if (ev->type == MotionNotify) {
+            if (ui->scroll_held) {
+                Rect r = (ui->scroll_held == 4) ? bar_rect_scroll_up() : bar_rect_scroll_down();
+                if (!pt_in(r, ev->xmotion.x, ev->xmotion.y)) scroll_stop(ui);
+            }
+        } else if (ev->type == LeaveNotify) {
+            /* Ignore LeaveNotify caused by our own pointer warp while scrolling */
+            if (ui->scroll_held && ev->xcrossing.mode == NotifyNormal &&
+                !(ev->xcrossing.state & Button1Mask)) {
+                scroll_stop(ui);
+            }
         }
     } else if (ev->xany.window == ui->bg_win) {
         if (ev->type == Expose && ev->xexpose.count == 0) {

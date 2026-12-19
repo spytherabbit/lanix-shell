@@ -189,3 +189,37 @@ int lx_sysinfo_adjust_brightness(LxSysInfo *si, int delta_pct) {
     si->backlight_pct = lx_sysinfo_raw_to_pct(raw, si->backlight_eff_max);
     return 0;
 }
+
+int lx_sysinfo_set_brightness_pct(LxSysInfo *si, int pct) {
+    if (!si || si->backlight_dir[0] == '\0' || si->backlight_eff_max <= 0) {
+        return -1;
+    }
+    if (pct < 1 || pct > 100) return -1;
+    int raw = lx_sysinfo_pct_to_raw(pct, si->backlight_eff_max);
+    char path[LX_MAX_PATH_LEN + 32];
+    char val[32];
+    snprintf(path, sizeof(path), "%s/brightness", si->backlight_dir);
+    snprintf(val, sizeof(val), "%d\n", raw);
+    if (lx_write_file_str(path, val) != 0) {
+        return -1;
+    }
+    si->backlight_cur = raw;
+    si->backlight_pct = lx_sysinfo_raw_to_pct(raw, si->backlight_eff_max);
+    return 0;
+}
+
+int lx_sysinfo_parse_brightness(const char *val) {
+    if (!val) return -1;
+    while (*val == ' ' || *val == '\t') val++;
+    if (*val < '0' || *val > '9') return -1;
+    int n = 0;
+    while (*val >= '0' && *val <= '9') {
+        n = n * 10 + (*val - '0');
+        if (n > 100) return -1;
+        val++;
+    }
+    while (*val == ' ' || *val == '\t' || *val == '\r') val++;
+    if (*val != '\0') return -1;
+    if (n < 1 || n > 100) return -1;
+    return n;
+}

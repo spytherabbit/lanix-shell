@@ -8,6 +8,7 @@
 #include "wm.h"
 
 #include <X11/Xlib.h>
+#include <stdint.h>
 
 #define LX_TOP_BAR_H 40
 
@@ -46,7 +47,18 @@ typedef struct {
     int            confirm_dont_ask;
     char           status_toast[112];
     uint64_t       toast_until_ms;
+
+    /* Universal scroll buttons (top bar) hold-to-repeat state */
+    int            xtest_avail;
+    int            scroll_held;     /* 0 = none, 4 = scroll up, 5 = scroll down */
+    uint64_t       scroll_next_ms;
+    int            bright_dirty;    /* brightness changed, not yet persisted */
+    uint64_t       bright_save_at_ms;
 } LxUI;
+
+#define LX_SCROLL_REPEAT_DELAY_MS    350ULL
+#define LX_SCROLL_REPEAT_INTERVAL_MS 90ULL
+#define LX_BRIGHTNESS_SAVE_DELAY_MS  800ULL
 
 void lx_ui_init(LxUI *ui, Display *dpy, int screen, Window root,
                 int screen_w, int screen_h,
@@ -61,5 +73,12 @@ void lx_ui_draw_overlay(LxUI *ui);
 void lx_ui_set_overlay(LxUI *ui, LxOverlayState state);
 
 void lx_ui_handle_event(LxUI *ui, const XEvent *ev);
+
+/* Timers for scroll hold-to-repeat and deferred brightness persistence.
+ * Returns ms until the next timer is due, or -1 if none pending. */
+int lx_ui_next_timeout_ms(const LxUI *ui, uint64_t now);
+void lx_ui_tick(LxUI *ui, uint64_t now);
+/* Flush a pending brightness save immediately (e.g. on exit) */
+void lx_ui_flush_brightness(LxUI *ui);
 
 #endif /* LANIX_UI_H */
