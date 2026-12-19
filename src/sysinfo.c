@@ -7,6 +7,36 @@
 #include <string.h>
 #include <unistd.h>
 
+int lx_sysinfo_effective_max(int sysfs_max, int override_max) {
+    if (override_max > 0) {
+        if (sysfs_max > 0 && sysfs_max < override_max) {
+            return sysfs_max;
+        }
+        return override_max;
+    }
+    return (sysfs_max > 0) ? sysfs_max : 0;
+}
+
+int lx_sysinfo_raw_to_pct(int raw, int eff_max) {
+    if (eff_max <= 0) return -1;
+    if (raw < 0) raw = 0;
+    if (raw > eff_max) raw = eff_max;
+    int pct = (raw * 100 + eff_max / 2) / eff_max;
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    return pct;
+}
+
+int lx_sysinfo_pct_to_raw(int pct, int eff_max) {
+    if (eff_max <= 0) return 0;
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    int raw = (pct * eff_max + 50) / 100;
+    if (pct > 0 && raw < 1) raw = 1;
+    if (raw > eff_max) raw = eff_max;
+    return raw;
+}
+
 static void discover_battery(char *out, size_t out_sz) {
     out[0] = '\0';
     DIR *d = opendir("/sys/class/power_supply");
@@ -70,6 +100,8 @@ void lx_sysinfo_init(LxSysInfo *si, const LxConfig *cfg) {
     const char *bat = cfg ? lx_config_get(cfg, "battery_path", "") : "";
     const char *bl  = cfg ? lx_config_get(cfg, "backlight_path", "") : "";
     const char *wif = cfg ? lx_config_get(cfg, "wifi_iface", "wlan0") : "wlan0";
+    si->backlight_max_override = cfg ? lx_config_get_int(cfg, "backlight_max", 0) : 0;
+    if (si->backlight_max_override < 0) si->backlight_max_override = 0;
 
     lx_strlcpy(si->wifi_iface, (wif && *wif) ? wif : "wlan0", sizeof(si->wifi_iface));
 
@@ -115,15 +147,14 @@ void lx_sysinfo_poll(LxSysInfo *si) {
     if (si->backlight_dir[0] != '\0') {
         snprintf(path, sizeof(path), "%s/max_brightness", si->backlight_dir);
         if (lx_read_file_line(path, buf, sizeof(buf)) == 0) {
-            si->backlight_max = atoi(buf);
+            si->backlight_sysfs_max = atoi(buf);
         }
+        si->backlight_eff_max = lx_sysinfo_effective_max(si->backlight_sysfs_max, si->backlight_max_override);
+
         snprintf(path, sizeof(path), "%s/brightness", si->backlight_dir);
-        if (lx_read_file_line(path, buf, sizeof(buf)) == 0 && si->backlight_max > 0) {
+        if (lx_read_file_line(path, buf, sizeof(buf)) == 0 && si->backlight_eff_max > 0) {
             si->backlight_cur = atoi(buf);
-            int pct = (si->backlight_cur * 100 + si->backlight_max / 2) / si->backlight_max;
-            if (pct < 0) pct = 0;
-            if (pct > 100) pct = 100;
-            si->backlight_pct = pct;
+            si->backlight_pct = lx_sysinfo_raw_to_pct(si->backlight_cur, si->backlight_eff_max);
         }
     }
 
@@ -137,7 +168,7 @@ void lx_sysinfo_poll(LxSysInfo *si) {
 }
 
 int lx_sysinfo_adjust_brightness(LxSysInfo *si, int delta_pct) {
-    if (!si || si->backlight_dir[0] == '\0' || si->backlight_max <= 0) {
+    if (!si || si->backlight_dir[0] == '\0' || si->backlight_eff_max <= 0) {
         return -1;
     }
     lx_sysinfo_poll(si);
@@ -146,10 +177,7 @@ int lx_sysinfo_adjust_brightness(LxSysInfo *si, int delta_pct) {
     if (target_pct < 5) target_pct = 5;
     if (target_pct > 100) target_pct = 100;
 
-    int raw = (target_pct * si->backlight_max + 50) / 100;
-    if (raw < 1) raw = 1;
-    if (raw > si->backlight_max) raw = si->backlight_max;
-
+    int raw = lx_sysinfo_pct_to_raw(target_pct, si->backlight_eff_max);
     char path[LX_MAX_PATH_LEN + 32];
     char val[32];
     snprintf(path, sizeof(path), "%s/brightness", si->backlight_dir);
@@ -158,6 +186,6 @@ int lx_sysinfo_adjust_brightness(LxSysInfo *si, int delta_pct) {
         return -1;
     }
     si->backlight_cur = raw;
-    si->backlight_pct = target_pct;
+    si->backlight_pct = lx_sysinfo_raw_to_pct(raw, si->backlight_eff_max);
     return 0;
 }

@@ -1,5 +1,6 @@
 #include "config.h"
 #include "modes.h"
+#include "sysinfo.h"
 #include "util.h"
 
 #include <assert.h>
@@ -17,19 +18,18 @@ static void test_config_parser(void) {
         "# comment line\n"
         "   \n"
         "wifi_iface = wlan0  \n"
-        "  brightness_step=10\n"
-        "battery_path = /sys/class/power_supply/battery\n"
+        "  backlight_max=128\n"
+        "default_terminal = xterm\n"
         "skip_confirm_reboot = 1\n";
 
     int n = lx_config_parse_buf(&cfg, sample);
     assert(n == 4);
     assert(strcmp(lx_config_get(&cfg, "wifi_iface", ""), "wlan0") == 0);
-    assert(lx_config_get_int(&cfg, "brightness_step", 0) == 10);
-    assert(strcmp(lx_config_get(&cfg, "battery_path", ""), "/sys/class/power_supply/battery") == 0);
+    assert(lx_config_get_int(&cfg, "backlight_max", 0) == 128);
+    assert(strcmp(lx_config_get(&cfg, "default_terminal", ""), "xterm") == 0);
     assert(lx_mode_is_confirm_suppressed(&cfg, "reboot") == 1);
     assert(lx_mode_is_confirm_suppressed(&cfg, "poweroff") == 0);
 
-    /* Corrupt non-INI text must return -1 */
     LxConfig bad;
     lx_config_init(&bad);
     assert(lx_config_parse_buf(&bad, "garbage without equals\nmore garbage\n") == -1);
@@ -50,12 +50,10 @@ static void test_atomic_save_and_bak_recovery(void) {
     lx_config_set(&cfg, "skip_confirm_reboot", "0");
     assert(lx_config_save_atomic(&cfg, path) == 0);
 
-    /* Second save must create .bak containing previous version */
     lx_config_set(&cfg, "skip_confirm_reboot", "1");
     assert(lx_config_save_atomic(&cfg, path) == 0);
     assert(access(bak, R_OK) == 0);
 
-    /* Load primary */
     LxConfig loaded;
     lx_config_init(&loaded);
     int used_bak = 0;
@@ -78,7 +76,6 @@ static void test_atomic_save_and_bak_recovery(void) {
     assert(strcmp(lx_config_get(&recovered, "wifi_iface", ""), "wlan0") == 0);
     assert(lx_config_get_int(&recovered, "skip_confirm_reboot", -1) == 0);
 
-    /* Also test missing primary -> must recover from .bak */
     unlink(path);
     LxConfig rec2;
     lx_config_init(&rec2);
@@ -91,20 +88,49 @@ static void test_atomic_save_and_bak_recovery(void) {
     printf("[PASS] test_atomic_save_and_bak_recovery\n");
 }
 
-static void test_command_validator(void) {
+static void test_backlight_max_scaling(void) {
+    /* override=0 uses sysfs_max */
+    assert(lx_sysinfo_effective_max(255, 0) == 255);
+    /* override=128 clamps below sysfs_max=255 (Lanix E7 50% raw = 100% real) */
+    assert(lx_sysinfo_effective_max(255, 128) == 128);
+    /* override larger than sysfs_max clamps to sysfs_max */
+    assert(lx_sysinfo_effective_max(100, 128) == 100);
+
+    /* raw_to_pct & pct_to_raw across 0..128 */
+    assert(lx_sysinfo_raw_to_pct(0, 128) == 0);
+    assert(lx_sysinfo_raw_to_pct(64, 128) == 50);
+    assert(lx_sysinfo_raw_to_pct(128, 128) == 100);
+    assert(lx_sysinfo_raw_to_pct(255, 128) == 100); /* clamped cleanly */
+
+    assert(lx_sysinfo_pct_to_raw(100, 128) == 128);
+    assert(lx_sysinfo_pct_to_raw(50, 128) == 64);
+    assert(lx_sysinfo_pct_to_raw(10, 128) == 13);
+    assert(lx_sysinfo_pct_to_raw(5, 128) >= 1);
+    printf("[PASS] test_backlight_max_scaling\n");
+}
+
+static void test_command_validator_and_builtins(void) {
     char buf[256];
     char *argv[LX_MAX_ARGV];
 
-    /* Valid commands */
-    int argc = lx_parse_safe_argv("/sbin/reboot recovery", buf, sizeof(buf), argv, LX_MAX_ARGV);
-    assert(argc == 2);
+    int argc = lx_parse_safe_argv("/sbin/reboot", buf, sizeof(buf), argv, LX_MAX_ARGV);
+    assert(argc == 1);
     assert(strcmp(argv[0], "/sbin/reboot") == 0);
-    assert(strcmp(argv[1], "recovery") == 0);
-    assert(argv[2] == NULL);
 
     argc = lx_parse_safe_argv("xterm -title 'Mi Terminal' -bg #12151c", buf, sizeof(buf), argv, LX_MAX_ARGV);
     assert(argc == 5);
     assert(strcmp(argv[2], "Mi Terminal") == 0);
+
+    /* Builtin targets */
+    assert(lx_mode_is_builtin("builtin:recovery") == 1);
+    assert(lx_mode_is_builtin("builtin:loader") == 1);
+    assert(lx_mode_is_builtin("builtin:reboot") == 1);
+    assert(lx_mode_is_builtin("builtin:poweroff") == 1);
+    assert(lx_mode_is_builtin("builtin:evil") == 0);
+
+    assert(lx_mode_validate_cmd("builtin:recovery") == 1);
+    assert(lx_mode_validate_cmd("builtin:loader") == 1);
+    assert(lx_mode_validate_cmd("builtin:unknown") == 0);
 
     /* Dangerous shell metacharacters MUST be rejected */
     assert(lx_parse_safe_argv("/sbin/reboot; rm -rf /",   buf, sizeof(buf), argv, LX_MAX_ARGV) == -1);
@@ -116,39 +142,54 @@ static void test_command_validator(void) {
     assert(lx_parse_safe_argv("cat < /etc/shadow",        buf, sizeof(buf), argv, LX_MAX_ARGV) == -1);
     assert(lx_parse_safe_argv("xterm -title 'unclosed",   buf, sizeof(buf), argv, LX_MAX_ARGV) == -1);
     assert(lx_parse_safe_argv("   ",                      buf, sizeof(buf), argv, LX_MAX_ARGV) == -1);
-    printf("[PASS] test_command_validator\n");
+    printf("[PASS] test_command_validator_and_builtins\n");
 }
 
 static void test_modes_and_debounce(void) {
     LxModeList ml;
     lx_modes_load_defaults(&ml);
     assert(ml.count == 4);
+    assert(strcmp(ml.items[2].cmd, "builtin:recovery") == 0);
+    assert(strcmp(ml.items[3].cmd, "builtin:loader") == 0);
 
-    /* Debounce check */
     assert(lx_modes_debounce_check(&ml, 1000, LX_DEBOUNCE_MS) == 1);
-    assert(lx_modes_debounce_check(&ml, 1200, LX_DEBOUNCE_MS) == 0); /* 200ms < 600ms */
-    assert(lx_modes_debounce_check(&ml, 1599, LX_DEBOUNCE_MS) == 0); /* 599ms < 600ms */
-    assert(lx_modes_debounce_check(&ml, 1600, LX_DEBOUNCE_MS) == 1); /* 600ms allowed */
+    assert(lx_modes_debounce_check(&ml, 1200, LX_DEBOUNCE_MS) == 0);
+    assert(lx_modes_debounce_check(&ml, 1599, LX_DEBOUNCE_MS) == 0);
+    assert(lx_modes_debounce_check(&ml, 1600, LX_DEBOUNCE_MS) == 1);
 
-    /* Dry-run execution */
+    /* Dry-run builtin:recovery execution */
     ml.last_fire_ms = 0;
-    assert(lx_mode_execute(&ml, &ml.items[0], 1) == 0);
-    /* Immediate second call must be debounced (-2) */
-    assert(lx_mode_execute(&ml, &ml.items[0], 1) == -2);
+    assert(lx_mode_execute(&ml, &ml.items[2], 1) == 0);
+    assert(lx_mode_execute(&ml, &ml.items[2], 1) == -2); /* debounced */
 
-    /* Malicious mode command must be rejected (-1) */
     LxMode bad = { "bad", "Bad", "Bad", "/sbin/reboot; id", 1, 0 };
     ml.last_fire_ms = 0;
     assert(lx_mode_execute(&ml, &bad, 1) == -1);
 
+    LxMode bad_builtin = { "bad2", "Bad2", "Bad2", "builtin:nope", 1, 0 };
+    ml.last_fire_ms = 0;
+    assert(lx_mode_execute(&ml, &bad_builtin, 1) == -1);
     printf("[PASS] test_modes_and_debounce\n");
+}
+
+static void test_cmd_installed(void) {
+    assert(util_cmd_installed("sh") == 1);
+    assert(util_cmd_installed("/bin/sh") == 1);
+    assert(util_cmd_installed("sh -c echo") == 1);
+    assert(util_cmd_installed("lanix_definitely_nonexistent_bin_999") == 0);
+    assert(util_cmd_installed("/nonexistent/path/bin_999") == 0);
+    assert(util_cmd_installed("") == 0);
+    assert(util_cmd_installed("   ") == 0);
+    printf("[PASS] test_cmd_installed\n");
 }
 
 int main(void) {
     test_config_parser();
     test_atomic_save_and_bak_recovery();
-    test_command_validator();
+    test_backlight_max_scaling();
+    test_command_validator_and_builtins();
     test_modes_and_debounce();
+    test_cmd_installed();
     printf("ALL UNIT TESTS PASSED\n");
     return 0;
 }

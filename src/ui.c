@@ -9,6 +9,55 @@ typedef struct {
     int x, y, w, h;
 } Rect;
 
+typedef struct {
+    const char    *cfg_key;
+    const char    *label;
+    const char    *fallback;
+    unsigned long  accent_rgb;
+    const char    *candidates[10];
+} PrimaryRole;
+
+#define LX_PRIMARY_ROLES 5
+
+static const PrimaryRole PRIMARY_ROLES[LX_PRIMARY_ROLES] = {
+    {
+        "default_terminal", "Terminal", "xterm", 0x3b82f6UL,
+        { "xterm", "uxterm", "rxvt", "urxvt", "lxterminal", "sakura", "xfce4-terminal", "st", NULL }
+    },
+    {
+        "default_files", "Archivos", "pcmanfm", 0xf59e0bUL,
+        { "pcmanfm", "thunar", "mc", "ranger", "lf", "nnn", "rox", NULL }
+    },
+    {
+        "default_browser", "Navegador", "netsurf-gtk", 0x10b981UL,
+        { "netsurf-gtk", "netsurf", "dillo", "midori", "falkon", "chromium", "firefox-esr", "links2", "lynx", NULL }
+    },
+    {
+        "default_editor", "Editor", "nano", 0x8b5cf6UL,
+        { "nano", "mousepad", "leafpad", "geany", "micro", "vim", "vi", NULL }
+    },
+    {
+        "default_network", "Red", "nmtui", 0x06b6d4UL,
+        { "nmtui", "nm-connection-editor", "wicd-curses", "wpa_gui", "connman-gtk", NULL }
+    }
+};
+
+static int is_cli_app(const char *prog) {
+    const char *clis[] = {
+        "nano", "vim", "vi", "micro", "mc", "ranger", "lf", "nnn",
+        "nmtui", "wicd-curses", "lynx", "links2", NULL
+    };
+    for (int i = 0; clis[i] != NULL; i++) {
+        if (strcmp(prog, clis[i]) == 0) return 1;
+    }
+    return 0;
+}
+
+static const char *get_role_app(const LxUI *ui, int r) {
+    const char *v = lx_config_get(ui->cfg, PRIMARY_ROLES[r].cfg_key, PRIMARY_ROLES[r].fallback);
+    return (v && *v) ? v : PRIMARY_ROLES[r].fallback;
+}
+
 static int pt_in(Rect r, int px, int py) {
     return (px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h);
 }
@@ -72,15 +121,15 @@ static void draw_button(Display *dpy, Drawable d, GC gc, XFontStruct *f,
     draw_text_centered(dpy, d, gc, f, r, label, fg);
 }
 
-/* Top bar button geometry helpers */
-static Rect bar_rect_apps(void)   { Rect r = { 6, 5, 74, 30 }; return r; }
-static Rect bar_rect_kb(void)     { Rect r = { 86, 5, 52, 30 }; return r; }
-static Rect bar_rect_win(void)    { Rect r = { 146, 5, 220, 30 }; return r; }
-static Rect bar_rect_close(void)  { Rect r = { 370, 5, 34, 30 }; return r; }
+/* Top bar button geometry */
+static Rect bar_rect_apps(void)    { Rect r = { 6, 5, 74, 30 }; return r; }
+static Rect bar_rect_kb(void)      { Rect r = { 86, 5, 52, 30 }; return r; }
+static Rect bar_rect_win(void)     { Rect r = { 146, 5, 220, 30 }; return r; }
+static Rect bar_rect_close(void)   { Rect r = { 370, 5, 34, 30 }; return r; }
 
-static Rect bar_rect_power(int w) { Rect r = { w - 80, 5, 74, 30 }; return r; }
-static Rect bar_rect_bplus(int w) { Rect r = { w - 280, 5, 30, 30 }; return r; }
-static Rect bar_rect_bminus(int w){ Rect r = { w - 356, 5, 30, 30 }; return r; }
+static Rect bar_rect_power(int w)  { Rect r = { w - 80, 5, 74, 30 }; return r; }
+static Rect bar_rect_bplus(int w)  { Rect r = { w - 280, 5, 30, 30 }; return r; }
+static Rect bar_rect_bminus(int w) { Rect r = { w - 356, 5, 30, 30 }; return r; }
 
 void lx_ui_init(LxUI *ui, Display *dpy, int screen, Window root,
                 int screen_w, int screen_h,
@@ -107,7 +156,6 @@ void lx_ui_init(LxUI *ui, Display *dpy, int screen, Window root,
     if (!ui->font) ui->font = ui->font_bold;
     if (!ui->font_bold) ui->font_bold = ui->font;
 
-    /* Background desktop window (below everything else) */
     XSetWindowAttributes swa;
     memset(&swa, 0, sizeof(swa));
     swa.override_redirect = True;
@@ -121,7 +169,6 @@ void lx_ui_init(LxUI *ui, Display *dpy, int screen, Window root,
         CWOverrideRedirect | CWBackPixel | CWEventMask, &swa
     );
 
-    /* Top panel bar (always on top) */
     swa.background_pixel = 0x1c222eUL;
     swa.event_mask       = ExposureMask | ButtonPressMask;
     ui->bar_win = XCreateWindow(
@@ -132,7 +179,6 @@ void lx_ui_init(LxUI *ui, Display *dpy, int screen, Window root,
         CWOverrideRedirect | CWBackPixel | CWEventMask, &swa
     );
 
-    /* Overlay window for App Drawer / Modes / Confirmation modal */
     swa.background_pixel = 0x141821UL;
     swa.event_mask       = ExposureMask | ButtonPressMask;
     ui->overlay_win = XCreateWindow(
@@ -170,15 +216,24 @@ void lx_ui_destroy(LxUI *ui) {
 
 static void show_toast(LxUI *ui, const char *msg) {
     lx_strlcpy(ui->status_toast, msg, sizeof(ui->status_toast));
-    ui->toast_until_ms = lx_now_ms() + 2500ULL;
-    lx_ui_draw_bg(ui);
+    ui->toast_until_ms = lx_now_ms() + 2600ULL;
+    if (ui->overlay != OVERLAY_NONE) {
+        lx_ui_draw_overlay(ui);
+    } else {
+        lx_ui_draw_bg(ui);
+    }
 }
 
 void lx_ui_set_overlay(LxUI *ui, LxOverlayState state) {
     ui->overlay = state;
+    if (state != OVERLAY_DRAWER) {
+        ui->drawer_edit_defaults = 0;
+    }
     if (state == OVERLAY_NONE) {
         XUnmapWindow(ui->dpy, ui->overlay_win);
         lx_wm_focus_active(ui->wm);
+        XRaiseWindow(ui->dpy, ui->bar_win);
+        if (ui->osk->visible) XRaiseWindow(ui->dpy, ui->osk->win);
     } else {
         XMapRaised(ui->dpy, ui->overlay_win);
         XRaiseWindow(ui->dpy, ui->bar_win);
@@ -197,8 +252,7 @@ void lx_ui_draw_bg(LxUI *ui) {
     XSetForeground(dpy, gc, 0x11151dUL);
     XFillRectangle(dpy, ui->bg_win, gc, 0, 0, (unsigned int)w, (unsigned int)h);
 
-    /* Subtle centered welcome/status card */
-    int cw = 460, ch = 180;
+    int cw = 480, ch = 186;
     int cx = (w - cw) / 2;
     int cy = (h - ch) / 2 - 20;
 
@@ -209,18 +263,18 @@ void lx_ui_draw_bg(LxUI *ui) {
     XSetForeground(dpy, gc, 0x3b82f6UL);
     XFillRectangle(dpy, ui->bg_win, gc, cx, cy, (unsigned int)cw, 4);
 
-    Rect r_title = { cx, cy + 26, cw, 28 };
-    Rect r_sub   = { cx, cy + 62, cw, 24 };
-    Rect r_hint  = { cx, cy + 102, cw, 24 };
+    Rect r_title = { cx, cy + 24, cw, 28 };
+    Rect r_sub   = { cx, cy + 60, cw, 24 };
+    Rect r_hint  = { cx, cy + 100, cw, 24 };
     Rect r_hint2 = { cx, cy + 130, cw, 24 };
 
-    draw_text_centered(dpy, ui->bg_win, gc, ui->font_bold, r_title, "lanix-shell v0.1", 0xf8fafcUL);
-    draw_text_centered(dpy, ui->bg_win, gc, ui->font,      r_sub,   "Debian 12 Xorg 2D (fbdev)  |  1024x600", 0x94a3b8UL);
-    draw_text_centered(dpy, ui->bg_win, gc, ui->font,      r_hint,  "Toca [Apps] para abrir programas  |  [KB] teclado tactil", 0xcbd5e1UL);
-    draw_text_centered(dpy, ui->bg_win, gc, ui->font,      r_hint2, "Toca [Power] para apagado seguro y modos de arranque", 0x64748bUL);
+    draw_text_centered(dpy, ui->bg_win, gc, ui->font_bold, r_title, "lanix-shell v0.1.1", 0xf8fafcUL);
+    draw_text_centered(dpy, ui->bg_win, gc, ui->font,      r_sub,   "Debian 12 Xorg 2D (modesetting + libinput)  |  1024x600", 0x94a3b8UL);
+    draw_text_centered(dpy, ui->bg_win, gc, ui->font,      r_hint,  "[Apps] cajon y predeterminadas  |  [KB] teclado tactil", 0xcbd5e1UL);
+    draw_text_centered(dpy, ui->bg_win, gc, ui->font,      r_hint2, "Ventanas flotantes: arrastra barra, redimensiona esquina, [M] max", 0x64748bUL);
 
     if (ui->status_toast[0] != '\0' && lx_now_ms() < ui->toast_until_ms) {
-        Rect rt = { (w - 420) / 2, h - 54, 420, 34 };
+        Rect rt = { (w - 500) / 2, h - 54, 500, 34 };
         draw_button(dpy, ui->bg_win, gc, ui->font, rt, ui->status_toast, 0x1e293bUL, 0x3b82f6UL, 0xf8fafcUL);
     }
     XFlush(dpy);
@@ -236,7 +290,6 @@ void lx_ui_draw_bar(LxUI *ui) {
     XSetForeground(dpy, gc, 0x2e3748UL);
     XDrawLine(dpy, ui->bar_win, gc, 0, LX_TOP_BAR_H - 1, w, LX_TOP_BAR_H - 1);
 
-    /* Left: Apps, KB, Active Window + Close */
     unsigned long apps_bg = (ui->overlay == OVERLAY_DRAWER) ? 0x2563ebUL : 0x283142UL;
     unsigned long kb_bg   = ui->osk->visible ? 0x2563ebUL : 0x283142UL;
     draw_button(dpy, ui->bar_win, gc, ui->font_bold, bar_rect_apps(), "Apps", apps_bg, 0x3e4b63UL, 0xf8fafcUL);
@@ -264,7 +317,7 @@ void lx_ui_draw_bar(LxUI *ui) {
     Rect r_clk = { w / 2 - 44, 5, 88, 30 };
     draw_text_centered(dpy, ui->bar_win, gc, ui->font_bold, r_clk, clk, 0xf8fafcUL);
 
-    /* Right: Brightness - / + , Wi-Fi, Battery, Power */
+    /* Right: Brightness - / + */
     draw_button(dpy, ui->bar_win, gc, ui->font_bold, bar_rect_bminus(w), "-", 0x252e3fUL, 0x3a465cUL, 0xe2e8f0UL);
     char btxt[16];
     if (ui->sysinfo->backlight_pct >= 0) {
@@ -305,19 +358,24 @@ void lx_ui_draw_bar(LxUI *ui) {
     XFlush(dpy);
 }
 
-/* App Drawer tile layout */
-static Rect drawer_tile_rect(int idx) {
-    int cols = 4;
-    int col = idx % cols;
-    int row = idx / cols;
-    int pad_x = 36, pad_y = 66, gap_x = 20, gap_y = 20;
-    int tw = 222, th = 94;
-    Rect r = { pad_x + col * (tw + gap_x), pad_y + row * (th + gap_y), tw, th };
+/* App Drawer geometry */
+static Rect drawer_defaults_btn(int w) { Rect r = { w - 284, 14, 148, 34 }; return r; }
+static Rect drawer_close_rect(int w)   { Rect r = { w - 124, 14, 90, 34 }; return r; }
+
+static Rect drawer_primary_rect(int idx) {
+    int pad_x = 34, gap_x = 12;
+    int tw = 182, th = 86;
+    Rect r = { pad_x + idx * (tw + gap_x), 88, tw, th };
     return r;
 }
 
-static Rect drawer_close_rect(int w) {
-    Rect r = { w - 126, 16, 90, 34 };
+static Rect drawer_extra_rect(int idx) {
+    int cols = 4;
+    int col = idx % cols;
+    int row = idx / cols;
+    int pad_x = 34, gap_x = 18, gap_y = 16;
+    int tw = 225, th = 82;
+    Rect r = { pad_x + col * (tw + gap_x), 224 + row * (th + gap_y), tw, th };
     return r;
 }
 
@@ -336,7 +394,6 @@ static Rect modes_close_rect(int w) {
     return r;
 }
 
-/* Confirmation modal layout */
 static Rect confirm_checkbox_rect(int w) {
     int mw = 560;
     int mx = (w - mw) / 2;
@@ -369,24 +426,81 @@ void lx_ui_draw_overlay(LxUI *ui) {
     XFillRectangle(dpy, ui->overlay_win, gc, 0, 0, (unsigned int)w, (unsigned int)h);
 
     if (ui->overlay == OVERLAY_DRAWER) {
-        draw_text_left(dpy, ui->overlay_win, gc, ui->font_bold, 36, 16, 34, "Aplicaciones", 0xf8fafcUL);
-        draw_button(dpy, ui->overlay_win, gc, ui->font_bold, drawer_close_rect(w), "Cerrar", 0x262f40UL, 0x475569UL, 0xf1f5f9UL);
+        draw_text_left(dpy, ui->overlay_win, gc, ui->font_bold, 34, 14, 34, "Aplicaciones", 0xf8fafcUL);
 
-        for (size_t i = 0; i < ui->apps->count && i < 16; i++) {
-            const LxAppEntry *a = &ui->apps->items[i];
-            Rect r = drawer_tile_rect((int)i);
-            XSetForeground(dpy, gc, 0x1e2533UL);
+        unsigned long def_bg = ui->drawer_edit_defaults ? 0x2563ebUL : 0x262f40UL;
+        unsigned long def_bd = ui->drawer_edit_defaults ? 0x60a5faUL : 0x475569UL;
+        draw_button(dpy, ui->overlay_win, gc, ui->font_bold, drawer_defaults_btn(w),
+                    ui->drawer_edit_defaults ? "Listo" : "Predeterminadas", def_bg, def_bd, 0xf8fafcUL);
+        draw_button(dpy, ui->overlay_win, gc, ui->font_bold, drawer_close_rect(w),
+                    "Cerrar", 0x262f40UL, 0x475569UL, 0xf1f5f9UL);
+
+        const char *sec1 = ui->drawer_edit_defaults
+            ? "Apps principales - Toca un rol para cambiar entre apps instaladas en $PATH:"
+            : "Apps principales";
+        draw_text_left(dpy, ui->overlay_win, gc, ui->font, 34, 58, 24, sec1,
+                       ui->drawer_edit_defaults ? 0x60a5faUL : 0x94a3b8UL);
+
+        for (int i = 0; i < LX_PRIMARY_ROLES; i++) {
+            const PrimaryRole *pr = &PRIMARY_ROLES[i];
+            const char *app = get_role_app(ui, i);
+            int inst = util_cmd_installed(app);
+            Rect r = drawer_primary_rect(i);
+
+            unsigned long bg = inst ? 0x1e2533UL : 0x171b24UL;
+            unsigned long bd = ui->drawer_edit_defaults ? 0x3b82f6UL : (inst ? 0x334155UL : 0x252b38UL);
+            XSetForeground(dpy, gc, bg);
             XFillRectangle(dpy, ui->overlay_win, gc, r.x, r.y, (unsigned int)r.w, (unsigned int)r.h);
-            XSetForeground(dpy, gc, 0x334155UL);
+            XSetForeground(dpy, gc, bd);
             XDrawRectangle(dpy, ui->overlay_win, gc, r.x, r.y, (unsigned int)(r.w - 1), (unsigned int)(r.h - 1));
-            /* Left colored accent bar */
-            XSetForeground(dpy, gc, a->accent_rgb);
+            XSetForeground(dpy, gc, inst ? pr->accent_rgb : 0x475569UL);
             XFillRectangle(dpy, ui->overlay_win, gc, r.x, r.y, 6, (unsigned int)r.h);
 
-            draw_text_left(dpy, ui->overlay_win, gc, ui->font_bold, r.x + 18, r.y + 18, 26, a->name, 0xf8fafcUL);
-            char shortcmd[28];
-            lx_strlcpy(shortcmd, a->cmd, sizeof(shortcmd));
-            draw_text_left(dpy, ui->overlay_win, gc, ui->font, r.x + 18, r.y + 52, 22, shortcmd, 0x94a3b8UL);
+            draw_text_left(dpy, ui->overlay_win, gc, ui->font_bold, r.x + 14, r.y + 12, 24,
+                           pr->label, inst ? 0xf8fafcUL : 0x94a3b8UL);
+
+            char sub[40];
+            if (ui->drawer_edit_defaults) {
+                snprintf(sub, sizeof(sub), "%.14s [Cambiar]", app);
+            } else if (inst) {
+                lx_strlcpy(sub, app, sizeof(sub));
+            } else {
+                snprintf(sub, sizeof(sub), "%.10s (no inst.)", app);
+            }
+            draw_text_left(dpy, ui->overlay_win, gc, ui->font, r.x + 14, r.y + 46, 22,
+                           sub, inst ? 0x93c5fdUL : 0x64748bUL);
+        }
+
+        draw_text_left(dpy, ui->overlay_win, gc, ui->font, 34, 192, 24,
+                       "Mas aplicaciones (apps.conf)", 0x94a3b8UL);
+
+        for (size_t i = 0; i < ui->apps->count && i < 12; i++) {
+            const LxAppEntry *a = &ui->apps->items[i];
+            int inst = util_cmd_installed(a->cmd);
+            Rect r = drawer_extra_rect((int)i);
+
+            XSetForeground(dpy, gc, inst ? 0x1e2533UL : 0x161a23UL);
+            XFillRectangle(dpy, ui->overlay_win, gc, r.x, r.y, (unsigned int)r.w, (unsigned int)r.h);
+            XSetForeground(dpy, gc, inst ? 0x334155UL : 0x242a36UL);
+            XDrawRectangle(dpy, ui->overlay_win, gc, r.x, r.y, (unsigned int)(r.w - 1), (unsigned int)(r.h - 1));
+            XSetForeground(dpy, gc, inst ? a->accent_rgb : 0x475569UL);
+            XFillRectangle(dpy, ui->overlay_win, gc, r.x, r.y, 6, (unsigned int)r.h);
+
+            draw_text_left(dpy, ui->overlay_win, gc, ui->font_bold, r.x + 16, r.y + 14, 24,
+                           a->name, inst ? 0xf8fafcUL : 0x64748bUL);
+            char sub[32];
+            if (inst) {
+                lx_strlcpy(sub, a->cmd, sizeof(sub));
+            } else {
+                lx_strlcpy(sub, "(no inst.)", sizeof(sub));
+            }
+            draw_text_left(dpy, ui->overlay_win, gc, ui->font, r.x + 16, r.y + 44, 22,
+                           sub, inst ? 0x94a3b8UL : 0x475569UL);
+        }
+
+        if (ui->status_toast[0] != '\0' && lx_now_ms() < ui->toast_until_ms) {
+            Rect rt = { (w - 540) / 2, h - 46, 540, 32 };
+            draw_button(dpy, ui->overlay_win, gc, ui->font, rt, ui->status_toast, 0x1e293bUL, 0x3b82f6UL, 0xf8fafcUL);
         }
     } else if (ui->overlay == OVERLAY_MODES) {
         int mw = 540;
@@ -440,7 +554,6 @@ void lx_ui_draw_overlay(LxUI *ui) {
         Rect cmdbox = { mx + 28, my + 102, mw - 56, 44 };
         draw_button(dpy, ui->overlay_win, gc, ui->font_bold, cmdbox, m->cmd, 0x11151dUL, 0x334155UL, 0x93c5fdUL);
 
-        /* Checkbox: No volver a mostrar */
         Rect cb = confirm_checkbox_rect(w);
         XSetForeground(dpy, gc, 0x11151dUL);
         XFillRectangle(dpy, ui->overlay_win, gc, cb.x, cb.y + 6, 24, 24);
@@ -462,16 +575,86 @@ void lx_ui_draw_overlay(LxUI *ui) {
     XFlush(dpy);
 }
 
-static void launch_app_entry(LxUI *ui, const LxAppEntry *app) {
+static void launch_cmd_string(LxUI *ui, const char *cmd) {
+    if (!util_cmd_installed(cmd)) {
+        show_toast(ui, "App no instalada en $PATH");
+        return;
+    }
     char argbuf[300];
     char *argv[LX_MAX_ARGV];
-    if (lx_parse_safe_argv(app->cmd, argbuf, sizeof(argbuf), argv, LX_MAX_ARGV) <= 0) {
-        show_toast(ui, "Comando de app rechazado por validador");
+    if (lx_parse_safe_argv(cmd, argbuf, sizeof(argbuf), argv, LX_MAX_ARGV) <= 0) {
+        show_toast(ui, "Comando rechazado por validador");
         return;
     }
     lx_ui_set_overlay(ui, OVERLAY_NONE);
     if (lx_spawn_argv(argv) < 0) {
         show_toast(ui, "Error al lanzar aplicacion");
+    }
+}
+
+static void launch_primary_role(LxUI *ui, int role_idx) {
+    const char *app = get_role_app(ui, role_idx);
+    if (!util_cmd_installed(app)) {
+        char msg[96];
+        snprintf(msg, sizeof(msg), "%s no esta instalado (usa Predeterminadas)", app);
+        show_toast(ui, msg);
+        return;
+    }
+    if (is_cli_app(app)) {
+        const char *term = get_role_app(ui, 0);
+        char wrapped[256];
+        if (strcmp(term, "xterm") == 0) {
+            snprintf(wrapped, sizeof(wrapped), "xterm -bg #12151c -fg #e2e8f0 -e %s", app);
+        } else {
+            snprintf(wrapped, sizeof(wrapped), "%s -e %s", term, app);
+        }
+        launch_cmd_string(ui, wrapped);
+    } else if (role_idx == 0 && strcmp(app, "xterm") == 0) {
+        launch_cmd_string(ui, "xterm -bg #12151c -fg #e2e8f0 -fa Monospace -fs 11");
+    } else {
+        launch_cmd_string(ui, app);
+    }
+}
+
+static void cycle_primary_role_default(LxUI *ui, int role_idx) {
+    const PrimaryRole *pr = &PRIMARY_ROLES[role_idx];
+    const char *installed[10];
+    int n_inst = 0;
+    for (int i = 0; pr->candidates[i] != NULL && n_inst < 10; i++) {
+        if (util_cmd_installed(pr->candidates[i])) {
+            installed[n_inst++] = pr->candidates[i];
+        }
+    }
+    if (n_inst == 0) {
+        char msg[96];
+        snprintf(msg, sizeof(msg), "No hay opciones instaladas para %s", pr->label);
+        show_toast(ui, msg);
+        return;
+    }
+    const char *cur = get_role_app(ui, role_idx);
+    int next_idx = 0;
+    for (int i = 0; i < n_inst; i++) {
+        if (strcmp(installed[i], cur) == 0) {
+            next_idx = (i + 1) % n_inst;
+            break;
+        }
+    }
+    lx_config_set(ui->cfg, pr->cfg_key, installed[next_idx]);
+    if (ui->cfg_path[0] != '\0') {
+        (void)lx_config_save_atomic(ui->cfg, ui->cfg_path);
+    }
+    char msg[96];
+    snprintf(msg, sizeof(msg), "%s predeterminado -> %s", pr->label, installed[next_idx]);
+    show_toast(ui, msg);
+}
+
+static void report_mode_rc(LxUI *ui, int rc) {
+    if (rc == -2) {
+        show_toast(ui, "Espera un momento (proteccion antirebote)");
+    } else if (rc == -3) {
+        show_toast(ui, "Se requiere root (EPERM) para reiniciar");
+    } else if (rc != 0) {
+        show_toast(ui, "Error al ejecutar modo");
     }
 }
 
@@ -485,12 +668,7 @@ static void trigger_mode(LxUI *ui, int idx) {
         return;
     }
     lx_ui_set_overlay(ui, OVERLAY_NONE);
-    int rc = lx_mode_execute(ui->modes, m, 0);
-    if (rc == -2) {
-        show_toast(ui, "Espera un momento (proteccion antirebote)");
-    } else if (rc != 0) {
-        show_toast(ui, "Error al ejecutar modo");
-    }
+    report_mode_rc(ui, lx_mode_execute(ui->modes, m, 0));
 }
 
 static void handle_bar_click(LxUI *ui, int x, int y) {
@@ -501,9 +679,13 @@ static void handle_bar_click(LxUI *ui, int x, int y) {
         int next_vis = !ui->osk->visible;
         lx_osk_set_visible(ui->osk, next_vis);
         lx_wm_set_osk_height(ui->wm, next_vis ? LX_OSK_HEIGHT : 0);
+        if (next_vis) XRaiseWindow(ui->dpy, ui->osk->win);
+        XRaiseWindow(ui->dpy, ui->bar_win);
         lx_ui_draw_bar(ui);
     } else if (lx_wm_active_title(ui->wm) && pt_in(bar_rect_win(), x, y)) {
         lx_wm_cycle_next(ui->wm);
+        XRaiseWindow(ui->dpy, ui->bar_win);
+        if (ui->osk->visible) XRaiseWindow(ui->dpy, ui->osk->win);
         lx_ui_draw_bar(ui);
     } else if (lx_wm_active_title(ui->wm) && pt_in(bar_rect_close(), x, y)) {
         lx_wm_close_active(ui->wm);
@@ -531,9 +713,24 @@ static void handle_overlay_click(LxUI *ui, int x, int y) {
             lx_ui_set_overlay(ui, OVERLAY_NONE);
             return;
         }
-        for (size_t i = 0; i < ui->apps->count && i < 16; i++) {
-            if (pt_in(drawer_tile_rect((int)i), x, y)) {
-                launch_app_entry(ui, &ui->apps->items[i]);
+        if (pt_in(drawer_defaults_btn(w), x, y)) {
+            ui->drawer_edit_defaults = !ui->drawer_edit_defaults;
+            lx_ui_draw_overlay(ui);
+            return;
+        }
+        for (int i = 0; i < LX_PRIMARY_ROLES; i++) {
+            if (pt_in(drawer_primary_rect(i), x, y)) {
+                if (ui->drawer_edit_defaults) {
+                    cycle_primary_role_default(ui, i);
+                } else {
+                    launch_primary_role(ui, i);
+                }
+                return;
+            }
+        }
+        for (size_t i = 0; i < ui->apps->count && i < 12; i++) {
+            if (pt_in(drawer_extra_rect((int)i), x, y)) {
+                launch_cmd_string(ui, ui->apps->items[i].cmd);
                 return;
             }
         }
@@ -562,9 +759,7 @@ static void handle_overlay_click(LxUI *ui, int x, int y) {
                     (void)lx_mode_set_confirm_suppressed(ui->cfg, ui->cfg_path, m->id, 1);
                 }
                 lx_ui_set_overlay(ui, OVERLAY_NONE);
-                int rc = lx_mode_execute(ui->modes, m, 0);
-                if (rc == -2) show_toast(ui, "Espera un momento (antirebote)");
-                else if (rc != 0) show_toast(ui, "Error al ejecutar modo");
+                report_mode_rc(ui, lx_mode_execute(ui->modes, m, 0));
             }
         }
     }

@@ -2,9 +2,12 @@
 #include "util.h"
 
 #include <ctype.h>
+#include <errno.h>
+#include <linux/reboot.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 static int is_forbidden_shell_char(char c) {
@@ -21,7 +24,6 @@ static int is_forbidden_shell_char(char c) {
 int lx_parse_safe_argv(const char *cmd, char *buf, size_t buf_sz, char *argv[], int max_argv) {
     if (!cmd || !buf || buf_sz < 2 || !argv || max_argv < 2) return -1;
 
-    /* First pass: reject forbidden metacharacters anywhere in cmd */
     for (const char *p = cmd; *p; p++) {
         if (is_forbidden_shell_char(*p)) {
             return -1;
@@ -59,7 +61,7 @@ int lx_parse_safe_argv(const char *cmd, char *buf, size_t buf_sz, char *argv[], 
                 }
             }
         }
-        if (quote != 0) return -1; /* Unterminated quote */
+        if (quote != 0) return -1;
         if (bi >= buf_sz) return -1;
         buf[bi++] = '\0';
     }
@@ -69,14 +71,32 @@ int lx_parse_safe_argv(const char *cmd, char *buf, size_t buf_sz, char *argv[], 
     return argc;
 }
 
+int lx_mode_is_builtin(const char *cmd) {
+    if (!cmd) return 0;
+    return (strcmp(cmd, "builtin:recovery") == 0 ||
+            strcmp(cmd, "builtin:loader")   == 0 ||
+            strcmp(cmd, "builtin:reboot")   == 0 ||
+            strcmp(cmd, "builtin:poweroff") == 0);
+}
+
+int lx_mode_validate_cmd(const char *cmd) {
+    if (!cmd || !*cmd) return 0;
+    if (strncmp(cmd, "builtin:", 8) == 0) {
+        return lx_mode_is_builtin(cmd);
+    }
+    char tmpbuf[300];
+    char *argv[LX_MAX_ARGV];
+    return (lx_parse_safe_argv(cmd, tmpbuf, sizeof(tmpbuf), argv, LX_MAX_ARGV) > 0) ? 1 : 0;
+}
+
 void lx_modes_load_defaults(LxModeList *ml) {
     memset(ml, 0, sizeof(*ml));
 
     LxMode defs[4] = {
-        { "poweroff", "Apagar",    "Apagado seguro (sync + poweroff)",       "/sbin/poweroff",       1, 1 },
-        { "reboot",   "Reiniciar", "Reiniciar sistema Debian",               "/sbin/reboot",         1, 1 },
-        { "recovery", "Recovery",  "Reiniciar a TWRP / Recovery",            "/sbin/reboot recovery",1, 1 },
-        { "loader",   "Loader",    "Reiniciar en modo Rockchip Loader",      "/sbin/reboot loader",  1, 1 }
+        { "poweroff", "Apagar",          "Apagado seguro (sync + poweroff)",              "/sbin/poweroff",   1, 1 },
+        { "reboot",   "Reiniciar",       "Reiniciar sistema Debian 12",                   "/sbin/reboot",     1, 1 },
+        { "recovery", "Recovery (TWRP)", "Reinicio directo al kernel (SYS_reboot)",       "builtin:recovery", 1, 1 },
+        { "loader",   "Rockchip Loader", "Modo Rockchip Loader USB (SYS_reboot)",         "builtin:loader",   1, 1 }
     };
     for (int i = 0; i < 4; i++) {
         ml->items[ml->count++] = defs[i];
@@ -108,7 +128,6 @@ int lx_modes_load(LxModeList *ml, const char *path) {
         return -1;
     }
 
-    /* Keys look like: mode.<id>.label=..., mode.<id>.cmd=..., mode.<id>.desc=..., mode.<id>.confirm=0|1 */
     for (size_t i = 0; i < raw.count; i++) {
         const char *k = raw.items[i].key;
         const char *v = raw.items[i].val;
@@ -140,13 +159,9 @@ int lx_modes_load(LxModeList *ml, const char *path) {
         }
     }
 
-    /* Filter out any entry without a valid safe command */
     size_t out = 0;
     for (size_t i = 0; i < ml->count; i++) {
-        char tmpbuf[300];
-        char *argv[LX_MAX_ARGV];
-        if (ml->items[i].cmd[0] != '\0' &&
-            lx_parse_safe_argv(ml->items[i].cmd, tmpbuf, sizeof(tmpbuf), argv, LX_MAX_ARGV) > 0) {
+        if (lx_mode_validate_cmd(ml->items[i].cmd)) {
             if (out != i) ml->items[out] = ml->items[i];
             out++;
         }
@@ -187,12 +202,43 @@ int lx_modes_debounce_check(LxModeList *ml, uint64_t now_ms, uint64_t cooldown_m
     return 1;
 }
 
+static int exec_builtin_reboot(const char *cmd) {
+    sync();
+    usleep(200000);
+
+    long rc = -1;
+    if (strcmp(cmd, "builtin:recovery") == 0) {
+        rc = syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
+                     LINUX_REBOOT_CMD_RESTART2, "recovery");
+    } else if (strcmp(cmd, "builtin:loader") == 0) {
+        rc = syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
+                     LINUX_REBOOT_CMD_RESTART2, "loader");
+    } else if (strcmp(cmd, "builtin:reboot") == 0) {
+        rc = syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
+                     LINUX_REBOOT_CMD_RESTART, NULL);
+        if (rc != 0 && errno == EPERM) {
+            char *fb[] = { "/sbin/reboot", NULL };
+            return (lx_spawn_argv(fb) > 0) ? 0 : -3;
+        }
+    } else if (strcmp(cmd, "builtin:poweroff") == 0) {
+        rc = syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
+                     LINUX_REBOOT_CMD_POWER_OFF, NULL);
+        if (rc != 0 && errno == EPERM) {
+            char *fb[] = { "/sbin/poweroff", NULL };
+            return (lx_spawn_argv(fb) > 0) ? 0 : -3;
+        }
+    } else {
+        return -1;
+    }
+
+    if (rc == 0) return 0;
+    return (errno == EPERM) ? -3 : -1;
+}
+
 int lx_mode_execute(LxModeList *ml, const LxMode *mode, int dry_run) {
     if (!ml || !mode) return -1;
 
-    char argbuf[300];
-    char *argv[LX_MAX_ARGV];
-    if (lx_parse_safe_argv(mode->cmd, argbuf, sizeof(argbuf), argv, LX_MAX_ARGV) <= 0) {
+    if (!lx_mode_validate_cmd(mode->cmd)) {
         return -1;
     }
 
@@ -206,6 +252,16 @@ int lx_mode_execute(LxModeList *ml, const LxMode *mode, int dry_run) {
 
     if (dry_run) {
         return 0;
+    }
+
+    if (lx_mode_is_builtin(mode->cmd)) {
+        return exec_builtin_reboot(mode->cmd);
+    }
+
+    char argbuf[300];
+    char *argv[LX_MAX_ARGV];
+    if (lx_parse_safe_argv(mode->cmd, argbuf, sizeof(argbuf), argv, LX_MAX_ARGV) <= 0) {
+        return -1;
     }
     return (lx_spawn_argv(argv) > 0) ? 0 : -1;
 }
@@ -222,15 +278,13 @@ static unsigned long parse_hex_color(const char *s, unsigned long def) {
 void lx_apps_load_defaults(LxAppList *al) {
     memset(al, 0, sizeof(*al));
     LxAppEntry defs[6] = {
-        { "terminal", "Terminal",    "xterm -bg #12151c -fg #e2e8f0 -fa Monospace -fs 11", 0x3b82f6UL },
-        { "htop",     "Monitor CPU", "xterm -bg #12151c -fg #e2e8f0 -e top",               0x10b981UL },
-        { "files",    "Archivos",    "xterm -bg #12151c -fg #e2e8f0 -e sh -c 'ls -la ~; exec sh'", 0xf59e0bUL },
-        { "net",      "Red / Wi-Fi", "xterm -bg #12151c -fg #e2e8f0 -e ip a",              0x06b6d4UL },
-        { "dmesg",    "Logs Kernel", "xterm -bg #12151c -fg #e2e8f0 -e dmesg -w",          0x8b5cf6UL },
-        { "disk",     "Espacio SD",  "xterm -bg #12151c -fg #e2e8f0 -e watch -n 2 df -h",  0xec4899UL }
+        { "htop",   "Monitor CPU", "xterm -bg #12151c -fg #e2e8f0 -e top",              0x10b981UL },
+        { "net",    "Red / IP",    "xterm -bg #12151c -fg #e2e8f0 -e ip a",             0x06b6d4UL },
+        { "dmesg",  "Logs Kernel", "xterm -bg #12151c -fg #e2e8f0 -e dmesg -w",         0x8b5cf6UL },
+        { "disk",   "Espacio SD",  "xterm -bg #12151c -fg #e2e8f0 -e watch -n 2 df -h", 0xec4899UL },
+        { "files",  "Archivos mc", "xterm -bg #12151c -fg #e2e8f0 -e mc",               0xf59e0bUL },
+        { "calc",   "Calculadora", "xcalc",                                             0x3b82f6UL }
     };
-    /* Keep safe argv commands without shell metachars */
-    lx_strlcpy(defs[2].cmd, "xterm -bg #12151c -fg #e2e8f0 -e mc", sizeof(defs[2].cmd));
     for (int i = 0; i < 6; i++) {
         al->items[al->count++] = defs[i];
     }

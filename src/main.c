@@ -35,7 +35,7 @@ static void on_sigchld(int sig) {
 int main(int argc, char *argv[]) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--version") == 0 || strcmp(argv[i], "-v") == 0) {
-            printf("lanix-shell 0.1.0 (MIT, X11 2D)\n");
+            printf("lanix-shell 0.1.1 (MIT, X11 2D)\n");
             return 0;
         }
     }
@@ -76,8 +76,12 @@ int main(int argc, char *argv[]) {
     LxConfig cfg;
     lx_config_init(&cfg);
     int used_bak = 0;
-    if (lx_config_load(&cfg, cfg_path, &used_bak) == 0 && used_bak) {
-        fprintf(stderr, "lanix-shell: recovered config from %s.bak\n", cfg_path);
+    if (lx_config_load(&cfg, cfg_path, &used_bak) == 0) {
+        if (used_bak) {
+            fprintf(stderr, "lanix-shell: recovered config from %s.bak\n", cfg_path);
+        }
+    } else {
+        (void)lx_config_load(&cfg, "/etc/lanix-shell/config.conf", NULL);
     }
 
     LxSysInfo sysinfo;
@@ -93,14 +97,14 @@ int main(int argc, char *argv[]) {
         (void)lx_apps_load(&apps, "/etc/lanix-shell/apps.conf");
     }
 
-    LxWM wm;
-    lx_wm_init(&wm, dpy, root, screen_w, screen_h, LX_TOP_BAR_H);
+    XFontStruct *shared_font = XLoadQueryFont(dpy, "9x15bold");
+    if (!shared_font) shared_font = XLoadQueryFont(dpy, "fixed");
 
-    XFontStruct *osk_font = XLoadQueryFont(dpy, "9x15bold");
-    if (!osk_font) osk_font = XLoadQueryFont(dpy, "fixed");
+    LxWM wm;
+    lx_wm_init(&wm, dpy, root, screen_w, screen_h, LX_TOP_BAR_H, shared_font);
 
     LxOSK osk;
-    lx_osk_init(&osk, dpy, screen, root, screen_w, screen_h, osk_font);
+    lx_osk_init(&osk, dpy, screen, root, screen_w, screen_h, shared_font);
 
     LxUI ui;
     lx_ui_init(&ui, dpy, screen, root, screen_w, screen_h,
@@ -155,7 +159,8 @@ int main(int argc, char *argv[]) {
 
     lx_ui_destroy(&ui);
     lx_osk_destroy(&osk);
-    if (osk_font) XFreeFont(dpy, osk_font);
+    lx_wm_destroy(&wm);
+    if (shared_font) XFreeFont(dpy, shared_font);
     XCloseDisplay(dpy);
     return 0;
 }

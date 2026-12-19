@@ -44,6 +44,12 @@ typedef struct {
  */
 int lx_parse_safe_argv(const char *cmd, char *buf, size_t buf_sz, char *argv[], int max_argv);
 
+/* Returns 1 if cmd is a supported built-in target (builtin:recovery|loader|reboot|poweroff) */
+int lx_mode_is_builtin(const char *cmd);
+
+/* Returns 1 if cmd is either a valid builtin:* target or passes lx_parse_safe_argv() */
+int lx_mode_validate_cmd(const char *cmd);
+
 /* Load built-in default modes (poweroff, reboot, recovery, loader) */
 void lx_modes_load_defaults(LxModeList *ml);
 
@@ -61,11 +67,11 @@ int lx_modes_debounce_check(LxModeList *ml, uint64_t now_ms, uint64_t cooldown_m
 
 /*
  * Safely execute a mode:
- * - validates command into argv[] (no shell)
+ * - validates command (builtin:* or safe argv[], no shell)
  * - checks touch debounce
  * - calls sync() if mode->needs_sync
- * - if dry_run == 0, spawns argv[] via lx_spawn_argv
- * Returns 0 on success, -1 on validation error, -2 on debounce.
+ * - if dry_run == 0, executes builtin reboot syscall or spawns argv[]
+ * Returns 0 on success, -1 on validation/exec error, -2 on debounce, -3 on EPERM.
  */
 int lx_mode_execute(LxModeList *ml, const LxMode *mode, int dry_run);
 

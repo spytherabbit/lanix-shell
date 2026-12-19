@@ -41,9 +41,10 @@ typedef struct {
     LxOSK         *osk;
 
     LxOverlayState overlay;
+    int            drawer_edit_defaults; /* 1 = "Predeterminadas" picker mode */
     int            confirm_mode_idx;
     int            confirm_dont_ask;
-    char           status_toast[96];
+    char           status_toast[112];
     uint64_t       toast_until_ms;
 } LxUI;
 

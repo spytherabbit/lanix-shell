@@ -91,6 +91,67 @@ int lx_write_file_str(const char *path, const char *val) {
     return (w == (ssize_t)len) ? 0 : -1;
 }
 
+static int is_exec_file(const char *path) {
+    struct stat st;
+    if (stat(path, &st) != 0) return 0;
+    if (!S_ISREG(st.st_mode)) return 0;
+    return (access(path, X_OK) == 0) ? 1 : 0;
+}
+
+int util_cmd_installed(const char *cmd_line) {
+    if (!cmd_line) return 0;
+    while (*cmd_line && isspace((unsigned char)*cmd_line)) cmd_line++;
+    if (!*cmd_line) return 0;
+
+    char prog[256];
+    size_t pi = 0;
+    char quote = 0;
+    if (*cmd_line == '\'' || *cmd_line == '"') {
+        quote = *cmd_line++;
+    }
+    while (*cmd_line && pi + 1 < sizeof(prog)) {
+        if (quote) {
+            if (*cmd_line == quote) break;
+        } else if (isspace((unsigned char)*cmd_line)) {
+            break;
+        }
+        prog[pi++] = *cmd_line++;
+    }
+    prog[pi] = '\0';
+    if (pi == 0) return 0;
+
+    if (strchr(prog, '/') != NULL) {
+        return is_exec_file(prog);
+    }
+
+    const char *path_env = getenv("PATH");
+    if (!path_env || !*path_env) {
+        path_env = "/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin";
+    }
+
+    const char *p = path_env;
+    char candidate[512];
+    while (*p) {
+        const char *colon = strchr(p, ':');
+        size_t dlen = colon ? (size_t)(colon - p) : strlen(p);
+        if (dlen == 0) {
+            snprintf(candidate, sizeof(candidate), "./%s", prog);
+        } else if (dlen + 1 + pi < sizeof(candidate)) {
+            memcpy(candidate, p, dlen);
+            candidate[dlen] = '/';
+            memcpy(candidate + dlen + 1, prog, pi + 1);
+        } else {
+            candidate[0] = '\0';
+        }
+        if (candidate[0] != '\0' && is_exec_file(candidate)) {
+            return 1;
+        }
+        if (!colon) break;
+        p = colon + 1;
+    }
+    return 0;
+}
+
 int lx_spawn_argv(char *const argv[]) {
     if (!argv || !argv[0]) return -1;
     pid_t pid = fork();
