@@ -1,0 +1,14 @@
+# Binarios compilados
+*.o
+/lanix-shell
+/lanix-shell-armhf
+/test_core
+
+# Paquetes (se publican solo en Releases)
+*.tar
+*.tar.gz
+*.tar.xz
+
+# Imágenes
+*.img
+*.img.xz

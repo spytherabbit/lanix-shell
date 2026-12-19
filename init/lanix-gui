@@ -1,0 +1,68 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          lanix-gui
+# Required-Start:    $local_fs $remote_fs dbus lanix-wifi
+# Required-Stop:     $local_fs
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: Lanix E7 Xorg 2D (fbdev, VT-less) + lanix-shell
+### END INIT INFO
+
+NAME=lanix-gui
+XORG_LOG=/tmp/lanix-xorg.log
+SHELL_LOG=/tmp/lanix-shell.log
+XORG_CONF=/etc/X11/xorg.conf.d/10-lanix-fbdev.conf
+XORG_BIN=/usr/lib/xorg/Xorg
+SHELL_BIN=/usr/local/bin/lanix-shell
+
+export DISPLAY=:0
+export HOME=/root
+export XDG_CONFIG_HOME=/root/.config
+
+start() {
+    # Wake display & gslX680 touchscreen
+    [ -w /sys/class/graphics/fb0/blank ] && echo 0 > /sys/class/graphics/fb0/blank 2>/dev/null
+
+    # Kernel has # CONFIG_VT is not set: Xorg 21.1.7 skips /dev/tty0 when passed "vt1",
+    # then opens /dev/tty1 before checking ShareVTs. A symlink to /dev/null lets
+    # xf86OpenConsole() succeed cleanly with -sharevts -novtswitch -keeptty.
+    if [ ! -e /dev/tty1 ]; then
+        ln -s /dev/null /dev/tty1 2>/dev/null
+    fi
+
+    stop
+
+    [ -x "$XORG_BIN" ] || XORG_BIN=/usr/bin/Xorg
+
+    setsid -f "$XORG_BIN" :0 vt1 -sharevts -novtswitch -keeptty -noreset         -nolisten tcp -config "$XORG_CONF" -logfile "$XORG_LOG"         > /tmp/lanix-xorg-stdout.log 2>&1 < /dev/null
+
+    # Wait up to 8s for Xorg Unix socket /tmp/.X11-unix/X0
+    i=0
+    while [ "$i" -lt 40 ]; do
+        [ -S /tmp/.X11-unix/X0 ] && break
+        sleep 0.2
+        i=$((i + 1))
+    done
+
+    if [ ! -S /tmp/.X11-unix/X0 ]; then
+        echo "$NAME: Xorg did not create /tmp/.X11-unix/X0 (check $XORG_LOG)" >&2
+        return 1
+    fi
+
+    setsid -f "$SHELL_BIN" > "$SHELL_LOG" 2>&1 < /dev/null
+    echo "$NAME started (logs: $XORG_LOG, $SHELL_LOG)"
+}
+
+stop() {
+    killall lanix-shell 2>/dev/null
+    killall Xorg 2>/dev/null
+    killall weston 2>/dev/null
+}
+
+case "$1" in
+    start) start ;;
+    stop) stop ;;
+    restart) stop; sleep 1; start ;;
+    *) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+esac
+exit 0
