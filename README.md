@@ -1,5 +1,10 @@
 # lanix-shell — Launcher modular para Lanix Ilium Pad E7
 
+> ⚠️ **Requisito previo y descargo de responsabilidad**
+>
+> - **Bootloader desbloqueado:** para flashear imágenes de arranque (`boot`) o recuperación (`recovery`) necesitas tener el **bootloader desbloqueado** (o acceso de flasheo en modo Loader/Maskrom) y un respaldo previo de tus particiones originales.
+> - **Descargo de responsabilidad:** este proyecto se entrega tal cual, con fines experimentales y educativos. **No nos hacemos responsables** de *hardbricks*, tarjetas microSD muertas, corrupción de archivos, particiones perdidas, pérdida de datos, dispositivos explosivos, guerras termonucleares ni de que te quedes sin alarma para ir al trabajo. Si decides usarlo, lo haces **bajo tu propio riesgo**.
+
 Este es el **repositorio unificado del ecosistema del launcher de la Lanix**: aquí vive **`lanix-shell`** (el escritorio/launcher táctil) y aquí se irán sumando **`lanix-lock`** (pantalla de bloqueo) y los demás módulos.
 
 `lanix-shell` es un escritorio ligero escrito en **C99 puro** para **Debian 12 (`armhf`)** sobre **Xorg 2D**, probado en hardware en la **Lanix Ilium Pad E7** (Rockchip RK3126C, `armv7l`, pantalla `1024x600`, 1 GB de RAM, kernel 4.4.103 sin consolas virtuales).
