@@ -12,7 +12,7 @@ Este es el **repositorio unificado del ecosistema del launcher de la Lanix**: aq
 - **Licencia:** MIT (`LICENSE`)
 - **Dependencias:** solo `libX11` y `libXtst`
 - **Consumo:** ~**1.1 MB de RSS** en la RK3126C
-- **Versión estable actual:** [v0.1.2](https://github.com/wImao/lanix-shell/releases/tag/v0.1.2)
+- **Versión estable actual:** [v0.1.2](https://github.com/spytherabbit/lanix-shell/releases/tag/v0.1.2)
 
 ## Componentes
 
@@ -68,7 +68,7 @@ Este es el **repositorio unificado del ecosistema del launcher de la Lanix**: aq
 
 Requisitos en la tablet: Debian 12 (SD) con Xorg, `xserver-xorg-video-modesetting`, `xserver-xorg-input-libinput` y `xterm`.
 
-1. Descarga `lanix-shell-v0.1.2.tar` desde [Releases](https://github.com/wImao/lanix-shell/releases/tag/v0.1.2) y verifica su SHA-256:
+1. Descarga `lanix-shell-v0.1.2.tar` desde [Releases](https://github.com/spytherabbit/lanix-shell/releases/tag/v0.1.2) y verifica su SHA-256:
 
    ```sh
    sha256sum lanix-shell-v0.1.2.tar
@@ -111,7 +111,7 @@ En la propia tablet (Debian 12 `armhf`):
 
 ```sh
 apt-get install --no-install-recommends -y gcc make libc6-dev libx11-dev libxtst-dev && apt-get clean
-git clone https://github.com/wImao/lanix-shell.git
+git clone https://github.com/spytherabbit/lanix-shell.git
 cd lanix-shell
 make
 make test
@@ -152,6 +152,6 @@ Después copia `lanix-shell` a `/usr/local/bin/` y los archivos de `config/`, `x
 
 ## Proyectos relacionados
 
-- [lanix-e7-debian](https://github.com/wImao/lanix-e7-debian) — Debian 12 para Lanix Ilium Pad E7 (SD)
-- [lanix-e7-hybrid-boot](https://github.com/wImao/lanix-e7-hybrid-boot) — arranque híbrido Linux/Android desde microSD
-- [lanix-e7-twrp](https://github.com/wImao/lanix-e7-twrp) — TWRP 8.1 para Lanix Ilium Pad E7
+- [lanix-e7-debian](https://github.com/spytherabbit/lanix-e7-debian) — Debian 12 para Lanix Ilium Pad E7 (SD)
+- [lanix-e7-hybrid-boot](https://github.com/spytherabbit/lanix-e7-hybrid-boot) — arranque híbrido Linux/Android desde microSD
+- [lanix-e7-twrp](https://github.com/spytherabbit/lanix-e7-twrp) — TWRP 8.1 para Lanix Ilium Pad E7
